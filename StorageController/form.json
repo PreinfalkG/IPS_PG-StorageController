@@ -7,7 +7,10 @@
         {"type": "ExpansionPanel", "caption": "Eingaenge Batterie (GEN24 Modbus)", "items": [
             {"type": "SelectVariable", "name": "SocVar", "caption": "Batterie-SOC (124 Storage, 40362_ChaState, %)"},
             {"type": "SelectVariable", "name": "WChaMaxVar", "caption": "WChaMax (124 Storage, 40356_WChaMax, W)"},
-            {"type": "SelectVariable", "name": "BatteryPowerVar", "caption": "Batterieleistung (160 MPPT, BatteryPower, W, positiv = Laden)"}
+            {"type": "SelectVariable", "name": "BatteryPowerVar", "caption": "Batterieleistung (160 MPPT, BatteryPower, W, positiv = Laden)"},
+            {"type": "Label", "caption": "Lebenszeichen: Das Modbus-Geraet schreibt unveraenderte Werte nur alle 60 s. Fuer die Frische zaehlt daher Last Update (VA_LastUpdate) des Geraets."},
+            {"type": "SelectVariable", "name": "StorageAliveVar", "caption": "Lebenszeichen 124 Storage (VA_LastUpdate) - Frische von SOC und Registern"},
+            {"type": "SelectVariable", "name": "MpptAliveVar", "caption": "Lebenszeichen 160 MPPT (VA_LastUpdate) - Frische der Batterieleistung"}
         ]},
         {"type": "ExpansionPanel", "caption": "Eingaenge Netz und PV (MASTER Grid Smart Meter)", "items": [
             {"type": "SelectVariable", "name": "GridImportVar", "caption": "Netzbezug momentan (P_1_7_0, W)"},

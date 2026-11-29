@@ -333,5 +333,27 @@ $rp = new ReflectionMethod($m, 'profileFor');
 $rp->setAccessible(true);
 check($rp->invoke($m, 'MinChg_Manual_TargetSOC', 'int') === 'STORC.Percent' && $rp->invoke($m, 'MinDis_Manual_FloorSOC', 'int') === 'STORC.Percent', 'r) Ziel- und Untergrenzen-SOC bekommen das Prozent-Profil');
 
+// ---- s) Lebenszeichen VA_LastUpdate: konstante Werte sind 40 s alt, das Geraet pollt aber ----
+resetWorld();
+foreach ([100, 101, 102, 110, 111, 112, 113, 114, 115] as $id) {
+    wvar($id, $W['vars'][$id]['v'], time() - 40);   // Symcon schreibt unveraenderte Werte nur alle 60 s
+}
+wvar(120, time());   // 124 Storage VA_LastUpdate
+wvar(121, time());   // 160 MPPT VA_LastUpdate
+$m = newModule(['OwnInSide' => true, 'StorageAliveVar' => 120, 'MpptAliveVar' => 121]);
+$m->SetValue('LimChg_Mode', 2);
+$m->SetValue('LimChg_Manual_W', 3000.0);
+$m->Cycle();
+check(strpos($m->vars['Warnings'], 'veraltet') === false && $m->vars['State'] !== 'Fehler', 's) Lebenszeichen frisch: keine Warnung trotz 40 s alter Werte (' . $m->vars['Warnings'] . ')');
+check(abs($W['sim']->r['in'] - 14.65) < 0.01 && $W['sim']->r['mod'] === 1, 's) Lebenszeichen frisch: Write ausgefuehrt');
+resetWorld();
+wvar(120, time() - 20, time() - 20);   // Geraet pollt nicht mehr
+wvar(121, time());
+$m = newModule(['OwnInSide' => true, 'StorageAliveVar' => 120, 'MpptAliveVar' => 121]);
+$m->SetValue('LimChg_Mode', 2);
+$m->SetValue('LimChg_Manual_W', 3000.0);
+$m->Cycle();
+check(strpos($m->vars['Warnings'], 'Modbus-Register veraltet (20 s)') !== false && $m->vars['State'] === 'Fehler' && $W['writeLog'] === [], 's) Lebenszeichen 20 s alt: veraltet, Fehler, keine Writes (' . $m->vars['Warnings'] . ')');
+
 echo "\n$count Pruefungen, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);

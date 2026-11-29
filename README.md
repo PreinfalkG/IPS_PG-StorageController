@@ -41,6 +41,8 @@ Arbiter, Actuator und Controller bleiben unveraendert, spaetere Stufen (z. B. `S
    | ChaGriSet | 30306 | 124 Storage, 40371 (nur lesen) |
    | MinRsvPct | 23856 | 124 Storage, 40361 |
    | RvrtTms | 19254 | 124 Storage, 40369 |
+   | Lebenszeichen 124 | 41356 | 124 Storage, VA_LastUpdate |
+   | Lebenszeichen 160 | 45508 | 160 MPPT, VA_LastUpdate |
 
 3. Beobachten: Variablen `State`, `Decision_Reason`, `Warnings`, `WouldWrite` pruefen. Alle `*_Mode` stehen zu Beginn auf 0 (OFF).
    Erwartung beim ersten Beobachten: `WouldWrite` zeigt nur `mod=0` (StorCtl_Mod steht derzeit auf 1 ohne Wirkung).
@@ -52,6 +54,9 @@ Arbiter, Actuator und Controller bleiben unveraendert, spaetere Stufen (z. B. `S
   Ohne Trigger-Variable: Netzbezug, sonst SOC. Der Timer (`CycleSec`, 10 s) laeuft nur, wenn der Trigger ausbleibt.
 - `Source = 0` (keine gueltige Quelle): Netzdaten gelten sofort als ungueltig, Min Battery Discharge wird bei aktivem Einspeisedeckel ausgesetzt, Warnung.
 - Frische: SOC und Register hoechstens 15 s (`SocMaxAgeSec`), Netzdaten und Batterieleistung hoechstens 15 s (`GridMaxAgeSec`).
+  Das Symcon-Modbus-Geraet schreibt eine Variable nur bei Aenderung oder wenn sie aelter als 60 s ist (Doku „Vorlagen“).
+  Konstante Register wirken deshalb bis zu 60 s alt. Darum zaehlt das Alter der Lebenszeichen-Variable `VA_LastUpdate`
+  (`StorageAliveVar` fuer SOC und Register, `MpptAliveVar` fuer die Batterieleistung). Ohne Zuordnung gilt das Alter der Variable selbst.
 - Freigabe: beim Deaktivieren und beim Entfernen eines Eigentums-Hakens gibt das Modul die betroffene Seite frei (Bit loeschen, Rate 100 %).
   Beim Loeschen der Instanz oder beim Herunterfahren von IP-Symcon greift der Watchdog (RvrtTms 900 s).
 
@@ -71,7 +76,7 @@ Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
 - ChaGriSet wird nie geschrieben (Entscheidung 22.11.2026). Steht das Register auf 0, enthaelt `warnings` bzw. das Log eine Warnung.
 - Watchdog `rvrtSec` Standard 900 s, wird nur geschrieben, wenn Mod != 0.
 - Einspeisedeckel (`MaxExportW`, Standard 12400 W, Marge 500 W): kuerzt Min Battery Discharge. Fehlen frische Netzdaten, wird Min Battery Discharge ignoriert.
-- Modul-Test (42 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
+- Modul-Test (45 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
 - Readback: nach einem Write wartet das Modul 6 s, wiederholt bis zu 3-mal und sperrt dann das Schreiben (Button "Fehler zuruecksetzen").
 - Nicht enthalten: Spitzenkappung, Wallbox, Forecast (kommen als zusaetzliche Funktionen).
 - Beide Richtungen 0 W: Entladung auf `fallbackW` (50 W), laut Community lehnt der GEN24 beides auf 0 ab. Am Geraet zu verifizieren.

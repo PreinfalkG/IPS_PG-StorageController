@@ -27,7 +27,8 @@ class StorageController extends IPSModule
         $this->RegisterPropertyBoolean('OwnInSide', false);
         $this->RegisterPropertyBoolean('OwnOutSide', false);
         foreach (['SocVar', 'WChaMaxVar', 'BatteryPowerVar', 'GridImportVar', 'GridExportVar', 'GridSourceVar', 'PvTotalVar',
-                     'TriggerVar', 'RegMod', 'RegIn', 'RegOut', 'RegChaGri', 'RegMinRsv', 'RegRvrt'] as $p) {
+                     'TriggerVar', 'RegMod', 'RegIn', 'RegOut', 'RegChaGri', 'RegMinRsv', 'RegRvrt',
+                     'StorageAliveVar', 'MpptAliveVar'] as $p) {
             $this->RegisterPropertyInteger($p, 0);
         }
         $this->RegisterPropertyInteger('Steps', 3);
@@ -267,7 +268,7 @@ class StorageController extends IPSModule
         }
         $s = new StorcSnapshot();
         $s->soc = $soc;
-        $s->socAgeSec = $this->age('SocVar');
+        $s->socAgeSec = $this->ageVia('SocVar', 'StorageAliveVar');
         $s->wChaMax = $this->val('WChaMaxVar');
         $s->batteryW = $this->val('BatteryPowerVar');
         $s->pvTotalW = $this->val('PvTotalVar');
@@ -276,7 +277,7 @@ class StorageController extends IPSModule
             $s->gridImportW = $this->val('GridImportVar');
             $s->gridExportW = $this->val('GridExportVar');
         }
-        $ages = array_filter([$this->age('GridImportVar'), $this->age('GridExportVar'), $this->age('BatteryPowerVar')], function ($a) {
+        $ages = array_filter([$this->age('GridImportVar'), $this->age('GridExportVar'), $this->ageVia('BatteryPowerVar', 'MpptAliveVar')], function ($a) {
             return $a !== null;
         });
         $s->gridAgeSec = $ages ? max($ages) : null;
@@ -335,6 +336,10 @@ class StorageController extends IPSModule
 
     private function maxRegAge(): ?float
     {
+        $alive = $this->age('StorageAliveVar');
+        if ($alive !== null) {
+            return $alive;
+        }
         $ages = [];
         foreach (['RegMod', 'RegIn', 'RegOut'] as $p) {
             $a = $this->age($p);
@@ -454,6 +459,18 @@ class StorageController extends IPSModule
         }
         $info = IPS_GetVariable($id);
         return isset($info['VariableUpdated']) && $info['VariableUpdated'] > 0 ? (float)(time() - $info['VariableUpdated']) : null;
+    }
+
+    /**
+     * Alter eines Modbus-Werts. Das Symcon-Modbus-Geraet schreibt eine Variable nur bei Aenderung oder wenn sie
+     * aelter als 60 s ist. VariableUpdated sagt bei konstanten Werten also nichts ueber den letzten Poll aus.
+     * Ist eine Lebenszeichen-Variable zugeordnet (virtuelle Adresse VA_LastUpdate = time(), aendert sich bei jedem
+     * Poll), zaehlt deren Alter.
+     */
+    private function ageVia(string $prop, string $aliveProp): ?float
+    {
+        $alive = $this->age($aliveProp);
+        return $alive !== null ? $alive : $this->age($prop);
     }
 
     private function setIfChanged(string $ident, $value): void
