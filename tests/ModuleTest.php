@@ -315,5 +315,23 @@ $m->props['Enabled'] = false;
 $m->ApplyChanges();
 check($W['writeLog'] === [] && $W['sim']->r['mod'] === 1, 'p) Beobachten und Deaktivieren: keine Writes, Mod bleibt 1');
 
+// ---- q) Beobachten mit veralteten Registern: trotzdem berechnen und loggen ----
+resetWorld();
+wvar(110, 1, time() - 40);
+$m = newModule();
+$m->SetValue('LimChg_Mode', 2);
+$m->SetValue('LimChg_Manual_W', 3000.0);
+$m->Cycle();
+check($m->vars['State'] === 'Beobachten', 'q) Beobachten bleibt Beobachten (' . $m->vars['State'] . ')');
+check(strpos($m->vars['Warnings'], 'Modbus-Register veraltet') !== false, 'q) Warnung veraltete Register');
+check(strpos($m->vars['WouldWrite'], 'in=14.65') !== false && strpos($m->vars['Decision_Reason'], 'LimChg') !== false, 'q) WouldWrite und Decision_Reason trotzdem aktuell');
+check($W['writeLog'] === [], 'q) keine Writes');
+
+// ---- r) Profil fuer Ziel-SOC ----
+$m = new StorageController();
+$rp = new ReflectionMethod($m, 'profileFor');
+$rp->setAccessible(true);
+check($rp->invoke($m, 'MinChg_Manual_TargetSOC', 'int') === 'STORC.Percent' && $rp->invoke($m, 'MinDis_Manual_FloorSOC', 'int') === 'STORC.Percent', 'r) Ziel- und Untergrenzen-SOC bekommen das Prozent-Profil');
+
 echo "\n$count Pruefungen, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);

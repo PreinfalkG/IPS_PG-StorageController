@@ -71,7 +71,7 @@ Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
 - ChaGriSet wird nie geschrieben (Entscheidung 22.11.2026). Steht das Register auf 0, enthaelt `warnings` bzw. das Log eine Warnung.
 - Watchdog `rvrtSec` Standard 900 s, wird nur geschrieben, wenn Mod != 0.
 - Einspeisedeckel (`MaxExportW`, Standard 12400 W, Marge 500 W): kuerzt Min Battery Discharge. Fehlen frische Netzdaten, wird Min Battery Discharge ignoriert.
-- Modul-Test (37 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
+- Modul-Test (42 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
 - Readback: nach einem Write wartet das Modul 6 s, wiederholt bis zu 3-mal und sperrt dann das Schreiben (Button "Fehler zuruecksetzen").
 - Nicht enthalten: Spitzenkappung, Wallbox, Forecast (kommen als zusaetzliche Funktionen).
 - Beide Richtungen 0 W: Entladung auf `fallbackW` (50 W), laut Community lehnt der GEN24 beides auf 0 ab. Am Geraet zu verifizieren.

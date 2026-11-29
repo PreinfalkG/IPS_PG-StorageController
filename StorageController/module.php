@@ -183,14 +183,10 @@ class StorageController extends IPSModule
         $own = $this->ReadPropertyBoolean('OwnInSide') || $this->ReadPropertyBoolean('OwnOutSide');
 
         $props = $this->actuatorProps(true);
-        if ($regAge !== null && $regAge > $maxAge) {
-            // Registerwerte veraltet: nicht blind schreiben
-            $this->setIfChanged('State', 'Fehler');
-            $this->setIfChanged('Warnings', 'Modbus-Register veraltet (' . round($regAge) . ' s), nichts geschrieben');
-            return;
-        }
+        // Registerwerte veraltet: weiter berechnen und loggen, aber nicht blind schreiben
+        $regStale = $regAge !== null && $regAge > $maxAge;
         $hbSec = max(30, (int)$this->ReadPropertyInteger('HeartbeatSec'));
-        $props['forceAll'] = $own && (time() - $this->ReadAttributeInteger('LastFull') >= $hbSec);
+        $props['forceAll'] = $own && !$regStale && (time() - $this->ReadAttributeInteger('LastFull') >= $hbSec);
 
         $state = json_decode($this->ReadAttributeString('FuncState'), true);
         $state = is_array($state) ? $state : [];
@@ -201,6 +197,13 @@ class StorageController extends IPSModule
         $writes = $res['writes'];
         $status = $res['status'];
         $warnings = $res['warnings'];
+        if ($regStale) {
+            $writes = [];
+            $warnings[] = 'Modbus-Register veraltet (' . round($regAge) . ' s), nichts geschrieben';
+            if ($own) {
+                $status = 'Fehler';
+            }
+        }
 
         // Readback-Kontrolle: gleiches Ziel wie beim letzten Write, aber Register stimmen nicht
         $expect = json_decode($this->ReadAttributeString('Expect'), true);
@@ -465,7 +468,7 @@ class StorageController extends IPSModule
         if (substr($ident, -5) === '_Mode') {
             return 'STORC.Mode';
         }
-        if ($ident === 'Reserve_SOC' || substr($ident, -4) === '_SOC' || substr($ident, -10) === 'TargetSOC' || substr($ident, -8) === 'FloorSOC') {
+        if ($ident === 'Reserve_SOC' || substr($ident, -4) === '_SOC' || substr($ident, -9) === 'TargetSOC' || substr($ident, -8) === 'FloorSOC') {
             return 'STORC.Percent';
         }
         return $type === 'float' ? 'STORC.Watt' : '';
