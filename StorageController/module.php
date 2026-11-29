@@ -504,8 +504,10 @@ class StorageController extends IPSModule
             IPS_CreateVariableProfile('STORC.Watt', 2);
             IPS_SetVariableProfileText('STORC.Watt', '', ' W');
             IPS_SetVariableProfileDigits('STORC.Watt', 0);
-            IPS_SetVariableProfileValues('STORC.Watt', -1, 20000, 100);
         }
+        // Raster ab -50 in 50-W-Schritten: -50 = aus, 0 = sperren, dann 50, 100, ... (vorher ab -1 -> 99, 599 W)
+        // Wird auch bei bestehendem Profil gesetzt, damit ein Modul-Update das Raster korrigiert.
+        IPS_SetVariableProfileValues('STORC.Watt', -50, 9500, 50);
         if (!IPS_VariableProfileExists('STORC.Percent')) {
             IPS_CreateVariableProfile('STORC.Percent', 1);
             IPS_SetVariableProfileText('STORC.Percent', '', ' %');
