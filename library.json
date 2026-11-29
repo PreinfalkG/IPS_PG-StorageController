@@ -1,0 +1,12 @@
+{
+    "id": "{BA333821-E900-486F-9339-8DC7698863D6}",
+    "author": "PG",
+    "name": "IPS_PG-StorageController",
+    "url": "",
+    "version": "0.2",
+    "build": 1,
+    "date": 0,
+    "compatibility": {
+        "version": "7.0"
+    }
+}

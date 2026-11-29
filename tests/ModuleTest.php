@@ -1,0 +1,319 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Mock-Test des Moduls: prueft module.php gegen einen minimalen IPS-Ersatz und den GEN24-Simulator.
+ * Er ersetzt keinen Test in echtem IP-Symcon (API-Semantik der Konsole), faengt aber Programmierfehler ab.
+ */
+define('VM_UPDATE', 10603);
+require_once __DIR__ . '/Gen24Sim.php';
+
+$W = ['vars' => [], 'sim' => new Gen24Sim(), 'deadDevice' => false, 'writeLog' => [], 'profiles' => []];
+
+function wvar(int $id, $v, ?int $updated = null): void
+{
+    global $W;
+    $W['vars'][$id] = ['v' => $v, 'u' => $updated ?? time()];
+}
+function IPS_VariableExists($id) { global $W; return isset($W['vars'][$id]); }
+function GetValue($id) { global $W; return $W['vars'][$id]['v']; }
+function IPS_GetVariable($id) { global $W; return ['VariableUpdated' => $W['vars'][$id]['u']]; }
+function IPS_SemaphoreEnter($n, $ms) { return true; }
+function IPS_SemaphoreLeave($n) { return true; }
+function IPS_Sleep($ms) { }
+function IPS_VariableProfileExists($n) { global $W; return isset($W['profiles'][$n]); }
+function IPS_CreateVariableProfile($n, $t) { global $W; $W['profiles'][$n] = true; }
+function IPS_SetVariableProfileValues($n, $a, $b, $c) { }
+function IPS_SetVariableProfileText($n, $a, $b) { }
+function IPS_SetVariableProfileDigits($n, $d) { }
+function IPS_SetVariableProfileAssociation($n, $v, $nm, $i, $c) { }
+const REGIDS = ['mod' => 110, 'in' => 111, 'out' => 112, 'chaGri' => 113, 'minRsv' => 114, 'rvrt' => 115];
+function RequestAction($id, $value)
+{
+    global $W;
+    $name = array_search($id, REGIDS, true);
+    if ($name === false) {
+        return false;
+    }
+    $W['writeLog'][] = $name . '=' . $value;
+    if ($W['deadDevice']) {
+        return true;   // Write angenommen, Register aendert sich aber nicht
+    }
+    $W['sim']->write($name, $value);   // wirft bei ungueltigem Fenster
+    wvar($id, $value);
+    return true;
+}
+
+class IPSModule
+{
+    public $InstanceID = 42;
+    public $props = [];
+    public $attrs = [];
+    public $vars = [];
+    public $buffers = [];
+    public $debug = [];
+
+    public function Create() {}
+    public function ApplyChanges() {}
+    public function RegisterPropertyBoolean($n, $d) { $this->props[$n] = $this->props[$n] ?? $d; }
+    public function RegisterPropertyInteger($n, $d) { $this->props[$n] = $this->props[$n] ?? $d; }
+    public function RegisterPropertyFloat($n, $d) { $this->props[$n] = $this->props[$n] ?? $d; }
+    public function ReadPropertyBoolean($n) { return (bool)$this->props[$n]; }
+    public function ReadPropertyInteger($n) { return (int)$this->props[$n]; }
+    public function ReadPropertyFloat($n) { return (float)$this->props[$n]; }
+    public function RegisterAttributeString($n, $d) { $this->attrs[$n] = $this->attrs[$n] ?? $d; }
+    public function RegisterAttributeInteger($n, $d) { $this->attrs[$n] = $this->attrs[$n] ?? $d; }
+    public function RegisterAttributeBoolean($n, $d) { $this->attrs[$n] = $this->attrs[$n] ?? $d; }
+    public function ReadAttributeString($n) { return $this->attrs[$n]; }
+    public function ReadAttributeInteger($n) { return $this->attrs[$n]; }
+    public function ReadAttributeBoolean($n) { return $this->attrs[$n]; }
+    public function WriteAttributeString($n, $v) { $this->attrs[$n] = $v; }
+    public function WriteAttributeInteger($n, $v) { $this->attrs[$n] = $v; }
+    public function WriteAttributeBoolean($n, $v) { $this->attrs[$n] = $v; }
+    public function RegisterTimer($n, $i, $s) {}
+    public function SetTimerInterval($n, $i) {}
+    public function RegisterVariableInteger($i, $n, $p = '', $pos = 0) { $this->vars[$i] = $this->vars[$i] ?? 0; }
+    public function RegisterVariableFloat($i, $n, $p = '', $pos = 0) { $this->vars[$i] = $this->vars[$i] ?? 0.0; }
+    public function RegisterVariableString($i, $n, $p = '', $pos = 0) { $this->vars[$i] = $this->vars[$i] ?? ''; }
+    public function GetIDForIdent($i) { return array_key_exists($i, $this->vars) ? 1000 + array_search($i, array_keys($this->vars)) : false; }
+    public function EnableAction($i) {}
+    public function SetValue($i, $v) { $this->vars[$i] = $v; }
+    public function GetValue($i) { return $this->vars[$i]; }
+    public function RegisterMessage($s, $m) {}
+    public function UnregisterMessage($s, $m) {}
+    public function GetMessageList() { return []; }
+    public function SetBuffer($n, $v) { $this->buffers[$n] = $v; }
+    public function GetBuffer($n) { return $this->buffers[$n] ?? ''; }
+    public function SendDebug($a, $b, $c) { $this->debug[] = "$a: $b"; }
+}
+
+require_once __DIR__ . '/../StorageController/module.php';
+
+$fail = 0;
+$count = 0;
+function check(bool $c, string $m): void
+{
+    global $fail, $count;
+    $count++;
+    if (!$c) {
+        $fail++;
+        echo "FAIL: $m\n";
+    }
+}
+function resetWorld(): void
+{
+    global $W;
+    $W['sim'] = new Gen24Sim();
+    $W['sim']->r = ['mod' => 0, 'in' => 100.0, 'out' => 100.0, 'chaGri' => 1, 'minRsv' => 10.0, 'rvrt' => 0];
+    $W['deadDevice'] = false;
+    $W['writeLog'] = [];
+    wvar(100, 50.0);       // SOC
+    wvar(101, 20480.0);    // WChaMax
+    wvar(102, 0.0);        // Batterieleistung
+    wvar(103, 30.0);       // Netzbezug (Trigger)
+    wvar(104, 0.0);        // Einspeisung
+    wvar(105, 3000.0);     // PV
+    wvar(106, time());     // LastUpdate (Trigger)
+    wvar(107, 1);          // Source (1 = Linz-Netz MQTT)
+    wvar(110, 0);
+    wvar(111, 100.0);
+    wvar(112, 100.0);
+    wvar(113, 1);
+    wvar(114, 10.0);
+    wvar(115, 0);
+}
+function newModule(array $over = []): StorageController
+{
+    $m = new StorageController();
+    $m->props = array_merge(['SocVar' => 100, 'WChaMaxVar' => 101, 'BatteryPowerVar' => 102, 'GridImportVar' => 103, 'GridExportVar' => 104, 'PvTotalVar' => 105,
+        'TriggerVar' => 106, 'GridSourceVar' => 107,
+        'RegMod' => 110, 'RegIn' => 111, 'RegOut' => 112, 'RegChaGri' => 113, 'RegMinRsv' => 114, 'RegRvrt' => 115], $over);
+    $m->Create();
+    $m->ApplyChanges();
+    return $m;
+}
+
+// ---- a) Schema und Variablen ----
+resetWorld();
+$m = newModule();
+check(array_key_exists('LimChg_Mode', $m->vars) && array_key_exists('MinDis_Manual_FloorSOC', $m->vars) && $m->vars['Reserve_SOC'] === 25, 'a) Settings-Variablen aus dem Schema angelegt, Reserve_SOC = 25');
+check(count($m->vars) === 45, 'a) Variablenanzahl ' . count($m->vars));
+
+// ---- b) Beobachten: nichts schreiben ----
+$m->SetValue('LimChg_Mode', 2);
+$m->SetValue('LimChg_Manual_W', 3000.0);
+$m->Cycle();
+check($W['writeLog'] === [], 'b) Beobachten: keine Writes');
+check($m->vars['State'] === 'Beobachten', 'b) State Beobachten (' . $m->vars['State'] . ')');
+check(strpos($m->vars['WouldWrite'], 'in=14.65') !== false, 'b) WouldWrite zeigt in=14.65 (' . $m->vars['WouldWrite'] . ')');
+
+// ---- c) Live: schreiben ----
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true]);
+$m->SetValue('LimChg_Mode', 2);
+$m->SetValue('LimChg_Manual_W', 3000.0);
+$m->Cycle();
+check($W['sim']->r['mod'] === 1 && abs($W['sim']->r['in'] - 14.65) < 0.01, 'c) Live: Mod 1, InWRte 14.65 %');
+check($W['sim']->r['rvrt'] === 900 && abs($W['sim']->r['minRsv'] - 25.0) < 0.01, 'c) Watchdog 900 s und Reserve 25 % geschrieben');
+check($m->vars['State'] === 'OK' && $m->vars['Write_OK_Cnt'] >= 4, 'c) State OK, Writes gezaehlt (' . $m->vars['Write_OK_Cnt'] . ')');
+check($W['writeLog'][0] !== 'mod=1', 'c) Reihenfolge: Raten/Watchdog vor Mod (' . implode(',', $W['writeLog']) . ')');
+$n = count($W['writeLog']);
+$m->Cycle();
+check(count($W['writeLog']) === $n, 'c) zweiter Zyklus ohne Aenderung: keine Writes');
+
+// ---- d) Heartbeat ----
+$m->WriteAttributeInteger('LastFull', time() - 400);
+$n = count($W['writeLog']);
+$m->Cycle();
+check(count($W['writeLog']) - $n === 3, 'd) Heartbeat schreibt alle eigenen Register neu (' . (count($W['writeLog']) - $n) . ')');
+
+// ---- e) veraltete Register ----
+wvar(111, 14.65, time() - 300);
+$n = count($W['writeLog']);
+$m->SetValue('LimChg_Manual_W', 1000.0);
+$m->Cycle();
+check(count($W['writeLog']) === $n && $m->vars['State'] === 'Fehler', 'e) veraltete Register: nichts geschrieben, State Fehler');
+wvar(111, 14.65);
+
+// ---- f) Geraet reagiert nicht: Wiederholungen, dann Sperre ----
+resetWorld();
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true]);
+$m->SetValue('LimChg_Mode', 2);
+$m->SetValue('LimChg_Manual_W', 3000.0);
+$W['deadDevice'] = true;
+$m->Cycle();
+$first = count($W['writeLog']);
+check($first > 0, 'f) erster Zyklus schreibt');
+$m->Cycle();
+check(count($W['writeLog']) === $first, 'f) innerhalb der Wartezeit kein erneuter Write');
+for ($i = 0; $i < 4; $i++) {
+    $e = json_decode($m->ReadAttributeString('Expect'), true);
+    $e['ts'] = time() - 10;
+    $m->WriteAttributeString('Expect', json_encode($e));
+    $m->Cycle();
+}
+check($m->ReadAttributeBoolean('Blocked') === true && $m->vars['State'] === 'Fehler', 'f) nach 3 Wiederholungen: Schreiben gesperrt, State Fehler');
+$n = count($W['writeLog']);
+$m->Cycle();
+check(count($W['writeLog']) === $n, 'f) gesperrt: keine weiteren Writes');
+$m->ResetError();
+check($m->ReadAttributeBoolean('Blocked') === false, 'f) ResetError hebt die Sperre auf');
+
+// ---- g) Freigabe ----
+resetWorld();
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true]);
+$m->SetValue('MinChg_Mode', 2);
+$m->SetValue('MinChg_Manual_W', 4000.0);
+$m->SetValue('MinChg_Manual_TargetSOC', 100);
+$m->Cycle();
+check($W['sim']->r['mod'] === 2 && abs($W['sim']->r['out'] + 19.53) < 0.01, 'g) Min Battery Charge 4000 W aktiv');
+$m->Release();
+check($W['sim']->r['mod'] === 0 && abs($W['sim']->r['out'] - 100) < 0.01, 'g) Release: Mod 0, Raten 100 %');
+
+// ---- h) ChaGriSet nie schreiben, Warnung bei 0 ----
+resetWorld();
+wvar(113, 0);
+$W['sim']->r['chaGri'] = 0;
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true]);
+$m->SetValue('MinChg_Mode', 2);
+$m->SetValue('MinChg_Manual_W', 4000.0);
+$m->SetValue('MinChg_Manual_TargetSOC', 100);
+$m->Cycle();
+check(!in_array('chaGri=1', $W['writeLog'], true) && $W['sim']->r['chaGri'] === 0, 'h) ChaGriSet wird nicht geschrieben');
+check(strpos($m->vars['Warnings'], 'ChaGriSet = 0') !== false, 'h) Warnung bei ChaGriSet = 0 (' . $m->vars['Warnings'] . ')');
+
+// ---- i) Einspeisedeckel ueber das Modul ----
+resetWorld();
+wvar(104, 10000.0);
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true, 'MaxExportW' => 12400]);
+$m->SetValue('MinDis_Mode', 2);
+$m->SetValue('MinDis_Manual_W', 5000.0);
+$m->SetValue('MinDis_Manual_FloorSOC', 20);
+$m->Cycle();
+check(abs($W['sim']->r['in'] + 9.28) < 0.01, 'i) Einspeisedeckel: MinDis 1900 W (' . $W['sim']->r['in'] . ' %)');
+
+// ---- j) nicht konfiguriert ----
+resetWorld();
+$m = newModule(['SocVar' => 0]);
+$m->Cycle();
+check($m->vars['State'] === 'Nicht konfiguriert' && $W['writeLog'] === [], 'j) ohne SOC-Variable: Nicht konfiguriert, keine Writes');
+
+// ---- k) MASTER Grid Smart Meter ohne gueltige Quelle (Source = 0) ----
+resetWorld();
+wvar(104, 2000.0);
+wvar(107, 0);
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true, 'MaxExportW' => 12400]);
+$m->SetValue('MinDis_Mode', 2);
+$m->SetValue('MinDis_Manual_W', 5000.0);
+$m->SetValue('MinDis_Manual_FloorSOC', 20);
+$m->Cycle();
+check($W['sim']->r['in'] >= 0, 'k) Source = 0: MinDis ignoriert (in ' . $W['sim']->r['in'] . ' %)');
+check(strpos($m->vars['Warnings'], 'Source = 0') !== false, 'k) Warnung Source = 0 (' . $m->vars['Warnings'] . ')');
+wvar(107, 1);
+$m->Cycle();
+check(abs($W['sim']->r['in'] + 24.41) < 0.01, 'k) Source wieder gueltig: MinDis 5000 W (' . $W['sim']->r['in'] . ' %)');
+
+// ---- l) Trigger: LastUpdate statt Netzbezug ----
+resetWorld();
+$m = newModule();
+$m->SetBuffer('LastCycle', '0');
+$m->MessageSink(time(), 103, VM_UPDATE, []);
+check((float)$m->GetBuffer('LastCycle') === 0.0, 'l) Update von Netzbezug loest keinen Zyklus aus, wenn TriggerVar gesetzt');
+$m->MessageSink(time(), 106, VM_UPDATE, []);
+check((float)$m->GetBuffer('LastCycle') > 0, 'l) Update von LastUpdate loest den Zyklus aus');
+$m = newModule(['TriggerVar' => 0]);
+$m->SetBuffer('LastCycle', '0');
+$m->MessageSink(time(), 103, VM_UPDATE, []);
+check((float)$m->GetBuffer('LastCycle') > 0, 'l) ohne TriggerVar: Netzbezug ist der Trigger');
+
+// ---- m) Timer-Fallback nur ohne Trigger ----
+resetWorld();
+$m = newModule();
+$m->SetBuffer('LastCycle', (string)(microtime(true) - 2));
+$m->TimerCycle();
+check(microtime(true) - (float)$m->GetBuffer('LastCycle') > 1.5, 'm) Timer laeuft nicht, wenn der Trigger gerade einen Zyklus ausgeloest hat');
+$m->SetBuffer('LastCycle', (string)(microtime(true) - 30));
+$m->TimerCycle();
+check(microtime(true) - (float)$m->GetBuffer('LastCycle') < 1.0, 'm) Timer laeuft, wenn der Trigger ausbleibt');
+
+// ---- n) SOC-Frische 15 s ----
+resetWorld();
+wvar(100, 50.0, time() - 20);
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true]);
+$m->SetValue('LimChg_Mode', 2);
+$m->SetValue('LimChg_Manual_W', 3000.0);
+$m->Cycle();
+check($m->vars['State'] === 'Fehler' && $W['sim']->r['mod'] === 0, 'n) SOC 20 s alt: Fehler, nichts aktiviert');
+
+// ---- o) Freigabe beim Deaktivieren und beim Entfernen eines Hakens ----
+resetWorld();
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true]);
+$m->SetValue('MinChg_Mode', 2);
+$m->SetValue('MinChg_Manual_W', 4000.0);
+$m->SetValue('MinChg_Manual_TargetSOC', 100);
+$m->SetValue('LimChg_Mode', 2);
+$m->SetValue('LimChg_Manual_W', 3000.0);
+$m->Cycle();
+check($W['sim']->r['mod'] === 3, 'o) beide Seiten aktiv (Mod ' . $W['sim']->r['mod'] . ')');
+$m->props['OwnOutSide'] = false;
+$m->ApplyChanges();
+check($W['sim']->r['mod'] === 1 && abs($W['sim']->r['out'] - 100) < 0.01 && abs($W['sim']->r['in'] - 14.65) < 0.01, 'o) Haken OutWRte entfernt: nur Out-Seite freigegeben');
+$m->props['Enabled'] = false;
+$m->ApplyChanges();
+check($W['sim']->r['mod'] === 0 && abs($W['sim']->r['in'] - 100) < 0.01 && $m->vars['State'] === 'Deaktiviert', 'o) Deaktiviert: In-Seite freigegeben, Mod 0');
+$n = count($W['writeLog']);
+$m->ApplyChanges();
+check(count($W['writeLog']) === $n, 'o) erneutes ApplyChanges schreibt nichts');
+
+// ---- p) Beobachten: Deaktivieren schreibt nichts ----
+resetWorld();
+$W['sim']->r['mod'] = 1;
+wvar(110, 1);
+$m = newModule();
+$m->Cycle();
+$m->props['Enabled'] = false;
+$m->ApplyChanges();
+check($W['writeLog'] === [] && $W['sim']->r['mod'] === 1, 'p) Beobachten und Deaktivieren: keine Writes, Mod bleibt 1');
+
+echo "\n$count Pruefungen, $fail fehlgeschlagen\n";
+exit($fail === 0 ? 0 : 1);

@@ -1,0 +1,48 @@
+{
+    "elements": [
+        {"type": "CheckBox", "name": "Enabled", "caption": "Controller aktiv (beim Deaktivieren werden die eigenen Seiten freigegeben)"},
+        {"type": "Label", "caption": "Eigentum (Schreibrechte). Ohne Haken wird nur berechnet und geloggt (Beobachten). Haken entfernen gibt die Seite frei."},
+        {"type": "CheckBox", "name": "OwnInSide", "caption": "InWRte-Seite schreiben (Limit Battery Charge, Min Battery Discharge)"},
+        {"type": "CheckBox", "name": "OwnOutSide", "caption": "OutWRte-Seite schreiben (Limit Battery Discharge, Min Battery Charge)"},
+        {"type": "ExpansionPanel", "caption": "Eingaenge Batterie (GEN24 Modbus)", "items": [
+            {"type": "SelectVariable", "name": "SocVar", "caption": "Batterie-SOC (124 Storage, 40362_ChaState, %)"},
+            {"type": "SelectVariable", "name": "WChaMaxVar", "caption": "WChaMax (124 Storage, 40356_WChaMax, W)"},
+            {"type": "SelectVariable", "name": "BatteryPowerVar", "caption": "Batterieleistung (160 MPPT, BatteryPower, W, positiv = Laden)"}
+        ]},
+        {"type": "ExpansionPanel", "caption": "Eingaenge Netz und PV (MASTER Grid Smart Meter)", "items": [
+            {"type": "SelectVariable", "name": "GridImportVar", "caption": "Netzbezug momentan (P_1_7_0, W)"},
+            {"type": "SelectVariable", "name": "GridExportVar", "caption": "Netzeinspeisung momentan (P_2_7_0, W)"},
+            {"type": "SelectVariable", "name": "GridSourceVar", "caption": "Aktive Quelle (Source, 0 = keine gueltigen Netzdaten)"},
+            {"type": "SelectVariable", "name": "TriggerVar", "caption": "Trigger fuer den Zyklus (LastUpdate, leer = Netzbezug bzw. SOC)"},
+            {"type": "SelectVariable", "name": "PvTotalVar", "caption": "PV gesamt (PV Gesamt : AC Power, W, nur Anzeige)"}
+        ]},
+        {"type": "ExpansionPanel", "caption": "Modbus-Register (124 Storage)", "items": [
+            {"type": "SelectVariable", "name": "RegMod", "caption": "StorCtl_Mod (40359)"},
+            {"type": "SelectVariable", "name": "RegIn", "caption": "InWRte (40367, Prozent)"},
+            {"type": "SelectVariable", "name": "RegOut", "caption": "OutWRte (40366, Prozent)"},
+            {"type": "SelectVariable", "name": "RegChaGri", "caption": "ChaGriSet (40371, nur lesen, Warnung bei 0)"},
+            {"type": "SelectVariable", "name": "RegMinRsv", "caption": "MinRsvPct (40361, Prozent)"},
+            {"type": "SelectVariable", "name": "RegRvrt", "caption": "InOutWRte_RvrtTms (40369, Sekunden, Watchdog)"}
+        ]},
+        {"type": "ExpansionPanel", "caption": "Parameter", "items": [
+            {"type": "NumberSpinner", "name": "Steps", "caption": "Stufen je Funktion (1 bis 5)", "minimum": 1, "maximum": 5},
+            {"type": "NumberSpinner", "name": "MaxChargeW", "caption": "Max. Ladeleistung (W)", "minimum": 0, "suffix": " W"},
+            {"type": "NumberSpinner", "name": "MaxDischargeW", "caption": "Max. Entladeleistung (W)", "minimum": 0, "suffix": " W"},
+            {"type": "NumberSpinner", "name": "FallbackW", "caption": "Entladung wenn beide Richtungen gesperrt (W)", "minimum": 0, "suffix": " W"},
+            {"type": "NumberSpinner", "name": "SocHyst", "caption": "SOC-Hysterese (%)", "digits": 1, "minimum": 0, "suffix": " %"},
+            {"type": "NumberSpinner", "name": "SocMaxAgeSec", "caption": "Max. Alter SOC und Register (s)", "minimum": 5, "suffix": " s"},
+            {"type": "NumberSpinner", "name": "GridMaxAgeSec", "caption": "Max. Alter Netzdaten und Batterieleistung (s)", "minimum": 5, "suffix": " s"},
+            {"type": "NumberSpinner", "name": "HeartbeatSec", "caption": "Heartbeat: alles neu schreiben alle (s)", "minimum": 30, "suffix": " s"},
+            {"type": "NumberSpinner", "name": "RvrtSec", "caption": "Watchdog RvrtTms (s), 0 = nicht schreiben", "minimum": 0, "suffix": " s"},
+            {"type": "NumberSpinner", "name": "MaxExportW", "caption": "Einspeisegrenze am Zaehlpunkt (W), 0 = aus", "minimum": 0, "suffix": " W"},
+            {"type": "NumberSpinner", "name": "ExportMarginW", "caption": "Marge zur Einspeisegrenze (W)", "minimum": 0, "suffix": " W"},
+            {"type": "NumberSpinner", "name": "CycleSec", "caption": "Timer-Fallback, wenn kein Trigger kommt (s)", "minimum": 5, "suffix": " s"}
+        ]}
+    ],
+    "actions": [
+        {"type": "Button", "caption": "Zyklus jetzt ausfuehren", "onClick": "STORC_Cycle($id);"},
+        {"type": "Button", "caption": "Fehler zuruecksetzen", "onClick": "STORC_ResetError($id);"},
+        {"type": "Button", "caption": "Eigene Seiten freigeben (Mod zurueck)", "onClick": "STORC_Release($id);"}
+    ],
+    "status": []
+}

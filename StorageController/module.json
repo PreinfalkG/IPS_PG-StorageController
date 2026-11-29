@@ -1,0 +1,13 @@
+{
+    "id": "{B1448DAB-29DA-4D3F-AF94-35D64DD68FB1}",
+    "name": "Storage Controller",
+    "type": 3,
+    "vendor": "PG",
+    "aliases": [],
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "STORC",
+    "url": "",
+    "help": ""
+}

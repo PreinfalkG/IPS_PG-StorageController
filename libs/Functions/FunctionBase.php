@@ -1,0 +1,99 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Basis aller Funktionsbausteine. Eine neue Funktion = neue Klasse + Eintrag in StorcRegistry.
+ * Der Kern (Arbiter, Actuator, Modul) kennt keine Funktion im Detail:
+ *  - schema()   beschreibt die Settings-Variablen (das Modul legt sie daraus an)
+ *  - evaluate() liefert eine Forderung oder null
+ *
+ * Settings-Konvention: Limits -1 = aus, 0 = sperren, > 0 = Watt. Mindestwerte: <= 0 = aus.
+ * MODE: 0 OFF, 1 AUTO (SOC-Stufen), 2 MANUELL.
+ */
+abstract class StorcFunctionBase
+{
+    public const MODE_OFF = 0;
+    public const MODE_AUTO = 1;
+    public const MODE_MANUAL = 2;
+
+    /** @var int */
+    protected $steps;
+
+    public function __construct(int $steps = 3)
+    {
+        $this->steps = max(1, min(5, $steps));
+    }
+
+    abstract public function id(): string;
+
+    abstract public function title(): string;
+
+    /** @param array $state Hysterese-Zustand dieser Funktion (wird fortgeschrieben) */
+    abstract public function evaluate(StorcSnapshot $s, array $settings, array &$state, float $hyst): ?StorcRequest;
+
+    /** Variablen-Definitionen: [ident, name, type(int|float), default] */
+    public function schema(): array
+    {
+        $id = $this->id();
+        $out = [
+            [$id . '_Mode', $this->title() . ' Mode', 'int', 0],
+            [$id . '_Manual_W', $this->title() . ' Manual W', 'float', $this->defaultManualW()],
+        ];
+        foreach ($this->extraManual() as $e) {
+            $out[] = $e;
+        }
+        for ($i = 1; $i <= $this->steps; $i++) {
+            $out[] = [$id . '_Stufe' . $i . '_SOC', $this->title() . ' Stufe ' . $i . ' SOC', 'int', $this->defaultStepSoc($i)];
+            $out[] = [$id . '_Stufe' . $i . '_W', $this->title() . ' Stufe ' . $i . ' W', 'float', $this->defaultManualW()];
+        }
+        return $out;
+    }
+
+    protected function defaultManualW(): float
+    {
+        return -1.0;
+    }
+
+    protected function defaultStepSoc(int $i): int
+    {
+        return 50;
+    }
+
+    /** @return array zusätzliche Manuell-Variablen (z. B. Ziel-/Untergrenzen-SOC) */
+    protected function extraManual(): array
+    {
+        return [];
+    }
+
+    protected function get(array $settings, string $name, $default)
+    {
+        $k = $this->id() . '_' . $name;
+        return array_key_exists($k, $settings) && $settings[$k] !== null ? $settings[$k] : $default;
+    }
+
+    protected function mode(array $settings): int
+    {
+        return (int)$this->get($settings, 'Mode', 0);
+    }
+
+    /**
+     * Schwellen-Zustand mit Hysterese: $on -> true, $off -> false, dazwischen alter Zustand
+     * (beim ersten Mal $initial).
+     */
+    protected static function latch(?bool $prev, bool $on, bool $off, bool $initial): bool
+    {
+        if ($on) {
+            return true;
+        }
+        if ($off) {
+            return false;
+        }
+        return $prev === null ? $initial : $prev;
+    }
+
+    protected static function fmt(float $v): string
+    {
+        return rtrim(rtrim(number_format($v, 1, '.', ''), '0'), '.');
+    }
+}

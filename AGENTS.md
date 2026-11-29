@@ -1,0 +1,2 @@
+Die Symcon Dokumentation für KI-Agenten ist unter https://www.symcon.de/de/llms.txt verfügbar.
+Für PHP-Funktionen zuerst https://www.symcon.de/de/llms/function-index.md (Befehlsreferenz und SDK) bzw. https://www.symcon.de/de/llms/function-index-modules.md (Modulfunktionen) laden.

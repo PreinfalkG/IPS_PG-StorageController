@@ -1,20 +1,77 @@
-# Introduction 
-TODO: Give a short introduction of your project. Let this section explain the objectives or the motivation behind this project. 
+# IPS_PG-StorageController (Phase 1 Kern + Phase 2 Modul)
 
-# Getting Started
-TODO: Guide users through getting your code up and running on their own system. In this section you can talk about:
-1.	Installation process
-2.	Software dependencies
-3.	Latest releases
-4.	API references
+Kern (`libs/`): reines PHP (7.4 bis 8.x), keine IPS-Abhaengigkeit.
+Modul (`StorageController/`): ruft nur `StorcController::step()` auf und fuehrt die Schreibliste aus.
+Standard nach der Installation ist **Beobachten**: ohne Haken bei `OwnInSide` und `OwnOutSide` wird nichts geschrieben.
 
-# Build and Test
-TODO: Describe and show how to build your code and run the tests. 
+## Aufbau
 
-# Contribute
-TODO: Explain how other users and developers can contribute to make your code better. 
+| Datei | Aufgabe |
+|---|---|
+| `libs/Snapshot.php` | normalisierte Eingaenge (SOC, WChaMax, Batterieleistung, Netz, PV) mit Frische-Pruefung |
+| `libs/Request.php` | Forderung einer Funktion (Obergrenze/Mindestwert je Richtung, Stufe) |
+| `libs/Functions/*.php` | die vier Funktionen: `MinBatteryCharge`, `LimitBatteryCharge`, `LimitBatteryDischarge`, `MinBatteryDischarge` |
+| `libs/Registry.php` | Funktionsliste und Settings-Schema (daraus legt das Modul die Variablen an) |
+| `libs/Arbiter.php` | loest Forderungen zu einem Zielzustand auf (Konfliktregeln F1/F2, Fenster-Pruefung) |
+| `libs/Actuator.php` | plant die Modbus-Writes (Reihenfolge, Bit-Merge, Eigentum, Watchdog, Reserve, Reserve) |
+| `libs/Controller.php` | ein Zyklus: Funktionen -> Arbiter -> Actuator-Plan, liefert Status und Log |
+| `tests/Gen24Sim.php`, `tests/run.php` | GEN24-Simulator (Exception bei ungueltigem Fenster) und Tests |
 
-If you want to learn more about creating good readme files then refer the following [guidelines](https://docs.microsoft.com/en-us/azure/devops/repos/git/create-a-readme?view=azure-devops). You can also seek inspiration from the below readme files:
-- [ASP.NET Core](https://github.com/aspnet/Home)
-- [Visual Studio Code](https://github.com/Microsoft/vscode)
-- [Chakra Core](https://github.com/Microsoft/ChakraCore)
+Neue Funktion (Spitzenkappung, Wallbox, Forecast): neue Klasse von `StorcFunctionBase` plus Eintrag in `StorcRegistry`.
+Arbiter, Actuator und Controller bleiben unveraendert, spaetere Stufen (z. B. `STAGE_OVERRIDE`) sind in `StorcRequest` vorbereitet.
+
+## Installation
+
+1. Ordner `IPS_PG-StorageController` nach `<Symcon>/modules/` kopieren (Windows: `C:\ProgramData\Symcon\modules`), im Module Control neu laden oder Dienst neu starten.
+2. Instanz **Storage Controller** anlegen und im Formular zuordnen (Objekt-IDs der Anlage, Stand 28.11.2026):
+
+   | Feld | ID | Variable |
+   |---|---|---|
+   | Batterie-SOC | 53454 | 124 Storage, 40362_ChaState |
+   | WChaMax | 52940 | 124 Storage, 40356_WChaMax |
+   | Batterieleistung | 23730 | 160 MPPT, BatteryPower |
+   | Netzbezug | 52482 | MASTER Grid Smart Meter, P_1_7_0 |
+   | Netzeinspeisung | 39246 | MASTER Grid Smart Meter, P_2_7_0 |
+   | Aktive Quelle | 48022 | MASTER Grid Smart Meter, Source |
+   | Trigger | 56304 | MASTER Grid Smart Meter, LastUpdate |
+   | PV gesamt | 44038 | PV Gesamt : AC Power [Calc] |
+   | StorCtl_Mod | 34113 | 124 Storage, 40359 |
+   | InWRte | 13367 | 124 Storage, 40367 |
+   | OutWRte | 41633 | 124 Storage, 40366 |
+   | ChaGriSet | 30306 | 124 Storage, 40371 (nur lesen) |
+   | MinRsvPct | 23856 | 124 Storage, 40361 |
+   | RvrtTms | 19254 | 124 Storage, 40369 |
+
+3. Beobachten: Variablen `State`, `Decision_Reason`, `Warnings`, `WouldWrite` pruefen. Alle `*_Mode` stehen zu Beginn auf 0 (OFF).
+   Erwartung beim ersten Beobachten: `WouldWrite` zeigt nur `mod=0` (StorCtl_Mod steht derzeit auf 1 ohne Wirkung).
+4. Live: alte Bloecke abschalten, nichts mehr auf die virtuellen Adressen von 124 Storage schreiben, dann `OwnInSide` und `OwnOutSide` aktivieren.
+
+## Takt, Netzdaten und Freigabe
+
+- Zyklus bei jedem Update von `LastUpdate` des MASTER Grid Smart Meter (alle 5 s, als Letztes geschrieben, damit sind 1.7.0 und 2.7.0 desselben Laufs schon da).
+  Ohne Trigger-Variable: Netzbezug, sonst SOC. Der Timer (`CycleSec`, 10 s) laeuft nur, wenn der Trigger ausbleibt.
+- `Source = 0` (keine gueltige Quelle): Netzdaten gelten sofort als ungueltig, Min Battery Discharge wird bei aktivem Einspeisedeckel ausgesetzt, Warnung.
+- Frische: SOC und Register hoechstens 15 s (`SocMaxAgeSec`), Netzdaten und Batterieleistung hoechstens 15 s (`GridMaxAgeSec`).
+- Freigabe: beim Deaktivieren und beim Entfernen eines Eigentums-Hakens gibt das Modul die betroffene Seite frei (Bit loeschen, Rate 100 %).
+  Beim Loeschen der Instanz oder beim Herunterfahren von IP-Symcon greift der Watchdog (RvrtTms 900 s).
+
+## Tests ausfuehren
+
+    php tests/run.php          # Kern: Funktionen, Arbiter, Actuator, Fuzz
+    php tests/ModuleTest.php   # Modul gegen einen IPS-Mock und den GEN24-Simulator
+
+Kern-Tests: 64 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
+Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
+
+## Annahmen und offene Punkte
+
+- Normalbetrieb = Mod 0 (Automatik des GEN24), wenn keine Funktion etwas fordert.
+- Standard-Dauerleistung Laden/Entladen: 9500 W (`maxChargeW`, `maxDischargeW`). `WChaMax` (20480 W) ist nur die Bezugsgroesse der Prozente.
+- `reserveSOC` (Standard `null`) wird als MinRsvPct geschrieben, aber nur wenn Mod != 0. Ob MinRsvPct im Modbus-Modus die native Reservekapazitaet (25 %) ersetzt, ist am Geraet zu pruefen.
+- ChaGriSet wird nie geschrieben (Entscheidung 22.11.2026). Steht das Register auf 0, enthaelt `warnings` bzw. das Log eine Warnung.
+- Watchdog `rvrtSec` Standard 900 s, wird nur geschrieben, wenn Mod != 0.
+- Einspeisedeckel (`MaxExportW`, Standard 12400 W, Marge 500 W): kuerzt Min Battery Discharge. Fehlen frische Netzdaten, wird Min Battery Discharge ignoriert.
+- Modul-Test (37 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
+- Readback: nach einem Write wartet das Modul 6 s, wiederholt bis zu 3-mal und sperrt dann das Schreiben (Button "Fehler zuruecksetzen").
+- Nicht enthalten: Spitzenkappung, Wallbox, Forecast (kommen als zusaetzliche Funktionen).
+- Beide Richtungen 0 W: Entladung auf `fallbackW` (50 W), laut Community lehnt der GEN24 beides auf 0 ab. Am Geraet zu verifizieren.
