@@ -208,9 +208,10 @@ F3
 Passt die Stufenlogik aus Abschnitt 4 (ab/bis SOC, kleinstes Limit gewinnt, Hysterese 1 %)? Reichen 3 Stufen pro Funktion?
 Ja, Standard 3 Stufen, einstellbar bis 5.
 Geändert am 05.12.2026 (lokale Kopie, nicht im Original-Doc): Statt „kleinstes Limit gewinnt“ gilt bei allen Funktionen der Wert der
-Stufe, in deren SOC-Bereich der SOC liegt. Limit Battery Charge: ab SOC (höchste erreichte Schwelle). Limit Battery Discharge: bis SOC
-(niedrigste erreichte Schwelle). Min Battery Charge: bis Ziel-SOC, Min Battery Discharge: über Untergrenze (unverändert).
-Reihenfolge der Stufen egal, Hysterese 1 % je Grenze. Beschriftung in IPS: „Stufe n ab/bis/über SOC“, Limits „Stufe n max W“.
+Stufe, in deren SOC-Bereich der SOC liegt. Limit Battery Charge: ab SOC (≥, höchste erreichte Schwelle). Limit Battery Discharge:
+unter SOC (<, niedrigste erreichte Schwelle). Min Battery Charge: unter Ziel-SOC (<), Min Battery Discharge: über Untergrenze (>), beide
+in der Rechnung unverändert. Reihenfolge der Stufen egal, Hysterese 1 % je Grenze. Beschriftung in IPS: „Stufe n ab/unter/über SOC“,
+Limits „Stufe n max W“.
 F4
 Im MODE MANUELL: Soll der Watt-Wert SOC-unabhängig gelten, bei den Mindestwerten nur mit Ziel- bzw. Untergrenzen-SOC?
 Ja. Der Wochenplan setzt MODE, Watt und diese SOC-Werte.

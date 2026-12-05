@@ -65,7 +65,7 @@ Arbiter, Actuator und Controller bleiben unveraendert, spaetere Stufen (z. B. `S
     php tests/run.php          # Kern: Funktionen, Arbiter, Actuator, Fuzz
     php tests/ModuleTest.php   # Modul gegen einen IPS-Mock und den GEN24-Simulator
 
-Kern-Tests: 75 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
+Kern-Tests: 76 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
 Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
 
 ## Annahmen und offene Punkte
@@ -77,9 +77,10 @@ Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
 - Watchdog `rvrtSec` Standard 900 s, wird nur geschrieben, wenn Mod != 0.
 - Einspeisedeckel (`MaxExportW`, Standard 12400 W, Marge 500 W): kuerzt Min Battery Discharge. Fehlen frische Netzdaten, wird Min Battery Discharge ignoriert.
 - Stufen (AUTO): Es gilt der Wert der Stufe, in deren SOC-Bereich der SOC liegt, die Reihenfolge der Stufen ist egal, Hysterese 1 %.
-  Limit Battery Charge „ab SOC“, Limit Battery Discharge „bis SOC“, Min Battery Charge „bis (Ziel-)SOC“, Min Battery Discharge „ueber (Untergrenze) SOC“.
+  Limit Battery Charge „ab SOC“ (SOC >= Schwelle), Limit Battery Discharge „unter SOC“ (SOC < Schwelle),
+  Min Battery Charge „unter (Ziel-)SOC“ (SOC < Ziel), Min Battery Discharge „ueber (Untergrenze) SOC“ (SOC > Untergrenze).
   Die Variablennamen zeigen das an („Stufe 1 ab SOC“, „Stufe 1 max W“). Alte Standardnamen werden beim Uebernehmen umbenannt, eigene Namen bleiben.
-- Modul-Test (48 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
+- Modul-Test (49 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
 - Readback: nach einem Write wartet das Modul 6 s, wiederholt bis zu 3-mal und sperrt dann das Schreiben (Button "Fehler zuruecksetzen").
 - Nicht enthalten: Spitzenkappung, Wallbox, Forecast (kommen als zusaetzliche Funktionen).
 - Beide Richtungen 0 W: Entladung auf `fallbackW` (50 W), laut Community lehnt der GEN24 beides auf 0 ab. Am Geraet zu verifizieren.

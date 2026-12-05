@@ -33,8 +33,8 @@ abstract class StorcFunctionBase
     abstract public function evaluate(StorcSnapshot $s, array $settings, array &$state, float $hyst): ?StorcRequest;
 
     /**
-     * Variablen-Definitionen: [ident, name, type(int|float), default, frueherer Name (optional)].
-     * Der fruehere Name erlaubt dem Modul, bestehende Variablen umzubenennen, solange der Nutzer sie nicht selbst umbenannt hat.
+     * Variablen-Definitionen: [ident, name, type(int|float), default, fruehere Namen (optional, Liste)].
+     * Die frueheren Namen erlauben dem Modul, bestehende Variablen umzubenennen, solange der Nutzer sie nicht selbst umbenannt hat.
      */
     public function schema(): array
     {
@@ -48,13 +48,14 @@ abstract class StorcFunctionBase
         }
         for ($i = 1; $i <= $this->steps; $i++) {
             $base = $this->title() . ' Stufe ' . $i . ' ';
-            $out[] = [$id . '_Stufe' . $i . '_SOC', $base . $this->stepSocLabel(), 'int', $this->defaultStepSoc($i), $base . 'SOC'];
-            $out[] = [$id . '_Stufe' . $i . '_W', $base . $this->stepWLabel(), 'float', $this->defaultManualW(), $base . 'W'];
+            // fruehere Standardnamen: bis 05.12.2026 "Stufe n SOC", kurz danach "Stufe n bis SOC"
+            $out[] = [$id . '_Stufe' . $i . '_SOC', $base . $this->stepSocLabel(), 'int', $this->defaultStepSoc($i), [$base . 'SOC', $base . 'bis SOC']];
+            $out[] = [$id . '_Stufe' . $i . '_W', $base . $this->stepWLabel(), 'float', $this->defaultManualW(), [$base . 'W']];
         }
         return $out;
     }
 
-    /** Beschriftung der Stufen-Schwelle in der Visualisierung: "ab SOC", "bis SOC" oder "über SOC". */
+    /** Beschriftung der Stufen-Schwelle in der Visualisierung: "ab SOC", "unter SOC" oder "über SOC". */
     protected function stepSocLabel(): string
     {
         return 'SOC';

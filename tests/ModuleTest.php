@@ -372,12 +372,14 @@ $W['names'] = [];
 $m = newModule();
 $nm = function (string $ident) use ($m) { global $W; return $W['names'][$m->GetIDForIdent($ident)]; };
 check($nm('LimChg_Stufe1_SOC') === 'Limit Battery Charge Stufe 1 ab SOC' && $nm('LimChg_Stufe1_W') === 'Limit Battery Charge Stufe 1 max W'
-    && $nm('LimDis_Stufe2_SOC') === 'Limit Battery Discharge Stufe 2 bis SOC' && $nm('MinChg_Stufe3_SOC') === 'Min Battery Charge Stufe 3 bis SOC'
+    && $nm('LimDis_Stufe2_SOC') === 'Limit Battery Discharge Stufe 2 unter SOC' && $nm('MinChg_Stufe3_SOC') === 'Min Battery Charge Stufe 3 unter SOC'
     && $nm('MinDis_Stufe1_SOC') === 'Min Battery Discharge Stufe 1 über SOC' && $nm('MinDis_Stufe1_W') === 'Min Battery Discharge Stufe 1 W', 't) neue Beschriftung beim Anlegen');
 $W['names'][$m->GetIDForIdent('LimChg_Stufe1_SOC')] = 'Limit Battery Charge Stufe 1 SOC';   // alter Standardname
 $W['names'][$m->GetIDForIdent('LimDis_Stufe1_SOC')] = 'Mein eigener Name';                 // vom Nutzer umbenannt
+$W['names'][$m->GetIDForIdent('LimDis_Stufe2_SOC')] = 'Limit Battery Discharge Stufe 2 bis SOC';   // Zwischenstand "bis"
 $m->ApplyChanges();
 check($nm('LimChg_Stufe1_SOC') === 'Limit Battery Charge Stufe 1 ab SOC', 't) alter Standardname wird umbenannt');
+check($nm('LimDis_Stufe2_SOC') === 'Limit Battery Discharge Stufe 2 unter SOC', 't) "bis SOC" wird zu "unter SOC"');
 check($nm('LimDis_Stufe1_SOC') === 'Mein eigener Name', 't) eigener Name des Nutzers bleibt');
 
 echo "\n$count Pruefungen, $fail fehlgeschlagen\n";

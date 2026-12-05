@@ -21,7 +21,7 @@ class StorcMinBatteryCharge extends StorcFunctionBase
 
     protected function stepSocLabel(): string
     {
-        return 'bis SOC';
+        return 'unter SOC';
     }
 
     protected function defaultManualW(): float
