@@ -19,6 +19,8 @@ function wvar(int $id, $v, ?int $updated = null): void
 function IPS_VariableExists($id) { global $W; return isset($W['vars'][$id]); }
 function GetValue($id) { global $W; return $W['vars'][$id]['v']; }
 function IPS_GetVariable($id) { global $W; return ['VariableUpdated' => $W['vars'][$id]['u']]; }
+function IPS_GetName($id) { global $W; return $W['names'][$id] ?? ''; }
+function IPS_SetName($id, $n) { global $W; $W['names'][$id] = $n; }
 function IPS_SemaphoreEnter($n, $ms) { return true; }
 function IPS_SemaphoreLeave($n) { return true; }
 function IPS_Sleep($ms) { }
@@ -73,8 +75,17 @@ class IPSModule
     public function WriteAttributeBoolean($n, $v) { $this->attrs[$n] = $v; }
     public function RegisterTimer($n, $i, $s) {}
     public function SetTimerInterval($n, $i) {}
-    public function RegisterVariableInteger($i, $n, $p = '', $pos = 0) { $this->vars[$i] = $this->vars[$i] ?? 0; }
-    public function RegisterVariableFloat($i, $n, $p = '', $pos = 0) { $this->vars[$i] = $this->vars[$i] ?? 0.0; }
+    // Wie IPS: Name nur beim Anlegen setzen, bei bestehender Variable bleibt er
+    public function RegisterVariableInteger($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, 0); }
+    public function RegisterVariableFloat($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, 0.0); }
+    private function regVar($i, $n, $d)
+    {
+        global $W;
+        if (!array_key_exists($i, $this->vars)) {
+            $this->vars[$i] = $d;
+            $W['names'][$this->GetIDForIdent($i)] = $n;
+        }
+    }
     public function RegisterVariableString($i, $n, $p = '', $pos = 0) { $this->vars[$i] = $this->vars[$i] ?? ''; }
     public function GetIDForIdent($i) { return array_key_exists($i, $this->vars) ? 1000 + array_search($i, array_keys($this->vars)) : false; }
     public function EnableAction($i) {}
@@ -354,6 +365,20 @@ $m->SetValue('LimChg_Mode', 2);
 $m->SetValue('LimChg_Manual_W', 3000.0);
 $m->Cycle();
 check(strpos($m->vars['Warnings'], 'Modbus-Register veraltet (20 s)') !== false && $m->vars['State'] === 'Fehler' && $W['writeLog'] === [], 's) Lebenszeichen 20 s alt: veraltet, Fehler, keine Writes (' . $m->vars['Warnings'] . ')');
+
+// ---- t) Beschriftung ab/bis/ueber und Umbenennen bestehender Variablen ----
+resetWorld();
+$W['names'] = [];
+$m = newModule();
+$nm = function (string $ident) use ($m) { global $W; return $W['names'][$m->GetIDForIdent($ident)]; };
+check($nm('LimChg_Stufe1_SOC') === 'Limit Battery Charge Stufe 1 ab SOC' && $nm('LimChg_Stufe1_W') === 'Limit Battery Charge Stufe 1 max W'
+    && $nm('LimDis_Stufe2_SOC') === 'Limit Battery Discharge Stufe 2 bis SOC' && $nm('MinChg_Stufe3_SOC') === 'Min Battery Charge Stufe 3 bis SOC'
+    && $nm('MinDis_Stufe1_SOC') === 'Min Battery Discharge Stufe 1 über SOC' && $nm('MinDis_Stufe1_W') === 'Min Battery Discharge Stufe 1 W', 't) neue Beschriftung beim Anlegen');
+$W['names'][$m->GetIDForIdent('LimChg_Stufe1_SOC')] = 'Limit Battery Charge Stufe 1 SOC';   // alter Standardname
+$W['names'][$m->GetIDForIdent('LimDis_Stufe1_SOC')] = 'Mein eigener Name';                 // vom Nutzer umbenannt
+$m->ApplyChanges();
+check($nm('LimChg_Stufe1_SOC') === 'Limit Battery Charge Stufe 1 ab SOC', 't) alter Standardname wird umbenannt');
+check($nm('LimDis_Stufe1_SOC') === 'Mein eigener Name', 't) eigener Name des Nutzers bleibt');
 
 echo "\n$count Pruefungen, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);

@@ -25,6 +25,11 @@ class StorcMinBatteryDischarge extends StorcFunctionBase
         return [1 => 60, 2 => 45, 3 => 30, 4 => 20, 5 => 10][$i];
     }
 
+    protected function stepSocLabel(): string
+    {
+        return 'über SOC';
+    }
+
     protected function extraManual(): array
     {
         return [[$this->id() . '_Manual_FloorSOC', $this->title() . ' Manual Floor SOC', 'int', 30]];

@@ -2,9 +2,19 @@
 
 declare(strict_types=1);
 
-/** Limit Battery Discharge: Entladeleistung höchstens X W (OutWRte >= 0). AUTO: bei SOC <= Schwelle, kleinstes Limit gewinnt. */
+/** Limit Battery Discharge: Entladeleistung höchstens X W (OutWRte >= 0). AUTO: SOC-Bereiche abwärts, die Stufe mit der niedrigsten erreichten Schwelle (SOC <= Schwelle) gilt. */
 class StorcLimitBatteryDischarge extends StorcFunctionBase
 {
+    protected function stepSocLabel(): string
+    {
+        return 'bis SOC';
+    }
+
+    protected function stepWLabel(): string
+    {
+        return 'max W';
+    }
+
     public function id(): string
     {
         return 'LimDis';
@@ -34,8 +44,8 @@ class StorcLimitBatteryDischarge extends StorcFunctionBase
             }
             return new StorcRequest(StorcRequest::CAP_DISCHARGE, $w, $this->id(), 'LimDis manuell ' . self::fmt($w) . ' W');
         }
-        $best = null;
-        $why = '';
+        // SOC-Bereiche abwaerts: es gilt die erreichte Stufe mit der niedrigsten Schwelle (bis SOC), F3 geaendert 05.12.2026
+        $best = null;   // [Schwelle, Watt, Stufe]
         for ($i = 1; $i <= $this->steps; $i++) {
             $w = (float)$this->get($settings, 'Stufe' . $i . '_W', -1);
             if ($w < 0) {
@@ -46,11 +56,13 @@ class StorcLimitBatteryDischarge extends StorcFunctionBase
             $prev = $state['a'][$i] ?? null;
             $act = self::latch($prev, $s->soc <= $t, $s->soc > $t + $hyst, $s->soc <= $t);
             $state['a'][$i] = $act;
-            if ($act && ($best === null || $w < $best)) {
-                $best = $w;
-                $why = 'LimDis Stufe ' . $i . ' (bis ' . self::fmt($t) . ' %) max ' . self::fmt($w) . ' W';
+            if ($act && ($best === null || $t < $best[0] || ($t == $best[0] && $w < $best[1]))) {
+                $best = [$t, $w, $i];
             }
         }
-        return $best === null ? null : new StorcRequest(StorcRequest::CAP_DISCHARGE, $best, $this->id(), $why);
+        if ($best === null) {
+            return null;
+        }
+        return new StorcRequest(StorcRequest::CAP_DISCHARGE, $best[1], $this->id(), 'LimDis Stufe ' . $best[2] . ' (bis ' . self::fmt($best[0]) . ' %) max ' . self::fmt($best[1]) . ' W');
     }
 }

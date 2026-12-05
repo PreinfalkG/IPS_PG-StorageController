@@ -72,13 +72,51 @@ check($sim->r['mod'] === 0, 'T2 SOC 79: kein Limit');
 run($ctl, $sim, snap(80), $set, $st, $live);
 check($sim->r['mod'] === 1 && near($sim->r['in'], 14.65), 'T2 SOC 80: 3000 W = 14.65 % (' . $sim->r['in'] . ')');
 run($ctl, $sim, snap(95), $set, $st, $live);
-check(near($sim->r['in'], 2.44), 'T2 SOC 95: kleinstes Limit 500 W = 2.44 %');
+check(near($sim->r['in'], 2.44), 'T2 SOC 95: Stufe 2 500 W = 2.44 %');
 run($ctl, $sim, snap(94.5), $set, $st, $live);
 check(near($sim->r['in'], 2.44), 'T2 SOC 94.5: Hysterese haelt Stufe 2');
 run($ctl, $sim, snap(93.9), $set, $st, $live);
 check(near($sim->r['in'], 14.65), 'T2 SOC 93.9: Stufe 2 faellt zurueck auf 3000 W');
 run($ctl, $sim, snap(78.9), $set, $st, $live);
 check($sim->r['mod'] === 0, 'T2 SOC 78.9: Stufe 1 faellt weg, Mod 0');
+
+// ---------- T2b: Limit Battery Charge AUTO, SOC-Bereiche (jede Stufe mit eigenem Wert, F3 geaendert 05.12.2026) ----------
+$set = settingsOf(['LimChg_Mode' => 1, 'LimChg_Stufe1_SOC' => 50, 'LimChg_Stufe1_W' => 500, 'LimChg_Stufe2_SOC' => 60, 'LimChg_Stufe2_W' => 2500,
+    'LimChg_Stufe3_SOC' => 70, 'LimChg_Stufe3_W' => 1000]);
+$sim = new Gen24Sim();
+$st = [];
+run($ctl, $sim, snap(49), $set, $st, $live);
+check($sim->r['mod'] === 0, 'T2b SOC 49: kein Limit');
+run($ctl, $sim, snap(55), $set, $st, $live);
+check($sim->r['mod'] === 1 && near($sim->r['in'], 2.44), 'T2b SOC 55: 500 W');
+run($ctl, $sim, snap(65), $set, $st, $live);
+check(near($sim->r['in'], 12.21), 'T2b SOC 65: 2500 W gilt, nicht das kleinere 500 W (' . $sim->r['in'] . ')');
+run($ctl, $sim, snap(80), $set, $st, $live);
+check(near($sim->r['in'], 4.88), 'T2b SOC 80: 1000 W');
+run($ctl, $sim, snap(69.5), $set, $st, $live);
+check(near($sim->r['in'], 4.88), 'T2b SOC 69.5: Hysterese haelt Stufe 3');
+run($ctl, $sim, snap(68.9), $set, $st, $live);
+check(near($sim->r['in'], 12.21), 'T2b SOC 68.9: zurueck auf Stufe 2 (2500 W)');
+$set2 = $set;   // Reihenfolge der Stufen ist egal
+$set2['LimChg_Stufe1_SOC'] = 70; $set2['LimChg_Stufe1_W'] = 1000; $set2['LimChg_Stufe3_SOC'] = 50; $set2['LimChg_Stufe3_W'] = 500;
+$st2 = [];
+$sim = new Gen24Sim();
+run($ctl, $sim, snap(65), $set2, $st2, $live);
+check(near($sim->r['in'], 12.21), 'T2b Stufen vertauscht: SOC 65 weiter 2500 W');
+
+// ---------- T3b: Limit Battery Discharge AUTO, SOC-Bereiche abwaerts ----------
+$set = settingsOf(['LimDis_Mode' => 1, 'LimDis_Stufe1_SOC' => 57, 'LimDis_Stufe1_W' => 300, 'LimDis_Stufe2_SOC' => 55, 'LimDis_Stufe2_W' => 2000,
+    'LimDis_Stufe3_SOC' => 53, 'LimDis_Stufe3_W' => 100]);
+$sim = new Gen24Sim();
+$st = [];
+run($ctl, $sim, snap(58), $set, $st, $live);
+check($sim->r['mod'] === 0, 'T3b SOC 58: kein Limit');
+run($ctl, $sim, snap(56), $set, $st, $live);
+check($sim->r['mod'] === 2 && near($sim->r['out'], 1.46), 'T3b SOC 56: 300 W');
+run($ctl, $sim, snap(54), $set, $st, $live);
+check(near($sim->r['out'], 9.77), 'T3b SOC 54: 2000 W gilt, nicht das kleinere 300 W (' . $sim->r['out'] . ')');
+run($ctl, $sim, snap(52), $set, $st, $live);
+check(near($sim->r['out'], 0.49), 'T3b SOC 52: 100 W');
 
 // ---------- T3: Limit Battery Discharge AUTO ----------
 $set = settingsOf(['LimDis_Mode' => 1, 'LimDis_Stufe1_SOC' => 40, 'LimDis_Stufe1_W' => 1000, 'LimDis_Stufe2_SOC' => 20, 'LimDis_Stufe2_W' => 0]);

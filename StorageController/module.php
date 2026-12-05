@@ -62,7 +62,16 @@ class StorageController extends IPSModule
         $funcs = StorcRegistry::defaultFunctions((int)$this->ReadPropertyInteger('Steps'));
         foreach (array_merge(StorcRegistry::globalSchema(), StorcRegistry::schema($funcs)) as $def) {
             list($ident, $name, $type, $default) = $def;
+            $oldName = $def[4] ?? null;
             $isNew = @$this->GetIDForIdent($ident) === false;
+            // Neue Beschriftung (z. B. "Stufe 1 ab SOC") auch bei bestehenden Variablen setzen,
+            // aber nur, wenn der Nutzer den frueheren Standardnamen nicht selbst geaendert hat
+            if (!$isNew && $oldName !== null) {
+                $vid = $this->GetIDForIdent($ident);
+                if (IPS_GetName($vid) === $oldName) {
+                    IPS_SetName($vid, $name);
+                }
+            }
             $profile = $this->profileFor($ident, $type);
             if ($type === 'int') {
                 $this->RegisterVariableInteger($ident, $name, $profile, $pos++);

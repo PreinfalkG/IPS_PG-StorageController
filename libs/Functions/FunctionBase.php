@@ -32,7 +32,10 @@ abstract class StorcFunctionBase
     /** @param array $state Hysterese-Zustand dieser Funktion (wird fortgeschrieben) */
     abstract public function evaluate(StorcSnapshot $s, array $settings, array &$state, float $hyst): ?StorcRequest;
 
-    /** Variablen-Definitionen: [ident, name, type(int|float), default] */
+    /**
+     * Variablen-Definitionen: [ident, name, type(int|float), default, frueherer Name (optional)].
+     * Der fruehere Name erlaubt dem Modul, bestehende Variablen umzubenennen, solange der Nutzer sie nicht selbst umbenannt hat.
+     */
     public function schema(): array
     {
         $id = $this->id();
@@ -44,10 +47,23 @@ abstract class StorcFunctionBase
             $out[] = $e;
         }
         for ($i = 1; $i <= $this->steps; $i++) {
-            $out[] = [$id . '_Stufe' . $i . '_SOC', $this->title() . ' Stufe ' . $i . ' SOC', 'int', $this->defaultStepSoc($i)];
-            $out[] = [$id . '_Stufe' . $i . '_W', $this->title() . ' Stufe ' . $i . ' W', 'float', $this->defaultManualW()];
+            $base = $this->title() . ' Stufe ' . $i . ' ';
+            $out[] = [$id . '_Stufe' . $i . '_SOC', $base . $this->stepSocLabel(), 'int', $this->defaultStepSoc($i), $base . 'SOC'];
+            $out[] = [$id . '_Stufe' . $i . '_W', $base . $this->stepWLabel(), 'float', $this->defaultManualW(), $base . 'W'];
         }
         return $out;
+    }
+
+    /** Beschriftung der Stufen-Schwelle in der Visualisierung: "ab SOC", "bis SOC" oder "über SOC". */
+    protected function stepSocLabel(): string
+    {
+        return 'SOC';
+    }
+
+    /** Beschriftung der Stufen-Leistung: "W" (Mindestwerte) oder "max W" (Limits). */
+    protected function stepWLabel(): string
+    {
+        return 'W';
     }
 
     protected function defaultManualW(): float

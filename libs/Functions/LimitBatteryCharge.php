@@ -2,9 +2,19 @@
 
 declare(strict_types=1);
 
-/** Limit Battery Charge: Ladeleistung höchstens X W (InWRte >= 0). AUTO: ab SOC >= Schwelle, kleinstes Limit gewinnt. */
+/** Limit Battery Charge: Ladeleistung höchstens X W (InWRte >= 0). AUTO: SOC-Bereiche aufwärts, die Stufe mit der höchsten erreichten Schwelle (SOC >= Schwelle) gilt. */
 class StorcLimitBatteryCharge extends StorcFunctionBase
 {
+    protected function stepSocLabel(): string
+    {
+        return 'ab SOC';
+    }
+
+    protected function stepWLabel(): string
+    {
+        return 'max W';
+    }
+
     public function id(): string
     {
         return 'LimChg';
@@ -34,8 +44,8 @@ class StorcLimitBatteryCharge extends StorcFunctionBase
             }
             return new StorcRequest(StorcRequest::CAP_CHARGE, $w, $this->id(), 'LimChg manuell ' . self::fmt($w) . ' W');
         }
-        $best = null;
-        $why = '';
+        // SOC-Bereiche aufwaerts: es gilt die erreichte Stufe mit der hoechsten Schwelle (ab SOC), F3 geaendert 05.12.2026
+        $best = null;   // [Schwelle, Watt, Stufe]
         for ($i = 1; $i <= $this->steps; $i++) {
             $w = (float)$this->get($settings, 'Stufe' . $i . '_W', -1);
             if ($w < 0) {
@@ -46,11 +56,13 @@ class StorcLimitBatteryCharge extends StorcFunctionBase
             $prev = $state['a'][$i] ?? null;
             $act = self::latch($prev, $s->soc >= $t, $s->soc < $t - $hyst, $s->soc >= $t);
             $state['a'][$i] = $act;
-            if ($act && ($best === null || $w < $best)) {
-                $best = $w;
-                $why = 'LimChg Stufe ' . $i . ' (ab ' . self::fmt($t) . ' %) max ' . self::fmt($w) . ' W';
+            if ($act && ($best === null || $t > $best[0] || ($t == $best[0] && $w < $best[1]))) {
+                $best = [$t, $w, $i];
             }
         }
-        return $best === null ? null : new StorcRequest(StorcRequest::CAP_CHARGE, $best, $this->id(), $why);
+        if ($best === null) {
+            return null;
+        }
+        return new StorcRequest(StorcRequest::CAP_CHARGE, $best[1], $this->id(), 'LimChg Stufe ' . $best[2] . ' (ab ' . self::fmt($best[0]) . ' %) max ' . self::fmt($best[1]) . ' W');
     }
 }
