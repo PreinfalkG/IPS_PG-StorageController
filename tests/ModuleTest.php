@@ -7,6 +7,7 @@ declare(strict_types=1);
  * Er ersetzt keinen Test in echtem IP-Symcon (API-Semantik der Konsole), faengt aber Programmierfehler ab.
  */
 define('VM_UPDATE', 10603);
+define('KL_ERROR', 10205);
 require_once __DIR__ . '/Gen24Sim.php';
 
 $W = ['vars' => [], 'sim' => new Gen24Sim(), 'deadDevice' => false, 'writeLog' => [], 'profiles' => []];
@@ -96,7 +97,9 @@ class IPSModule
     public function GetMessageList() { return []; }
     public function SetBuffer($n, $v) { $this->buffers[$n] = $v; }
     public function GetBuffer($n) { return $this->buffers[$n] ?? ''; }
+    public $log = [];
     public function SendDebug($a, $b, $c) { $this->debug[] = "$a: $b"; }
+    public function LogMessage($msg, $type) { $this->log[] = "$type: $msg"; }
 }
 
 require_once __DIR__ . '/../StorageController/module.php';
@@ -204,6 +207,9 @@ for ($i = 0; $i < 4; $i++) {
     $m->Cycle();
 }
 check($m->ReadAttributeBoolean('Blocked') === true && $m->vars['State'] === 'Fehler', 'f) nach 3 Wiederholungen: Schreiben gesperrt, State Fehler');
+check(count(preg_grep('/^10205: Register folgen dem Ziel nicht/', $m->log)) === 1, 'f) Sperre steht genau einmal im Meldungsfenster (KL_ERROR)');
+check(count(preg_grep('/^Readback: abweichend .*Versuch 1\/3/', $m->debug)) === 1, 'f) Debug zeigt den abweichenden Readback');
+check(count(preg_grep('/^Readback: OK/', $m->debug)) === 0, 'f) gesperrt: kein falsches Readback OK');
 $n = count($W['writeLog']);
 $m->Cycle();
 check(count($W['writeLog']) === $n, 'f) gesperrt: keine weiteren Writes');
@@ -381,6 +387,39 @@ $m->ApplyChanges();
 check($nm('LimChg_Stufe1_SOC') === 'Limit Battery Charge Stufe 1 ab SOC', 't) alter Standardname wird umbenannt');
 check($nm('LimDis_Stufe2_SOC') === 'Limit Battery Discharge Stufe 2 unter SOC', 't) "bis SOC" wird zu "unter SOC"');
 check($nm('LimDis_Stufe1_SOC') === 'Mein eigener Name', 't) eigener Name des Nutzers bleibt');
+
+// ---- u) Debug-Level ----
+$dbgRun = function (int $level) {
+    global $W;
+    resetWorld();
+    $m = newModule(['OwnInSide' => true, 'OwnOutSide' => true, 'DebugLevel' => $level]);
+    $m->SetValue('MinChg_Manual_W', 600.0);
+    $m->SetValue('MinChg_Manual_TargetSOC', 60);
+    $m->debug = [];
+    $m->SetValue('MinChg_Mode', 2);
+    $m->Cycle();   // Ziel neu, Writes
+    $m->Cycle();   // Readback
+    return $m;
+};
+$has = function (StorageController $m, string $re) { return count(preg_grep($re, $m->debug)) > 0; };
+$m = $dbgRun(0);
+check($m->debug === [] && $m->log === [], 'u) Level 0: kein Debug, keine Meldung');
+$m = $dbgRun(1);
+check($has($m, '/^Target: .*Out -600 W \| MinChg manuell 600 W bis 60 %/'), 'u) Level 1: Ziel-Wechsel mit Grund');
+check($has($m, '/^Write: InOutWRte_RvrtTms \(Watchdog\) 0 s -> 900 s$/'), 'u) Level 1: Watchdog-Write');
+check($has($m, '/^Write: OutWRte 100,00 % -> -2,93 % \(-600 W\)$/'), 'u) Level 1: Rate mit altem Wert und Watt');
+check($has($m, '/^Write: StorCtl_Mod 0 -> 2 \(Bits: Out\)$/'), 'u) Level 1: Mod mit Bits');
+check($has($m, '/^Readback: OK nach \d+ s/') && $has($m, '/^State: .* -> OK$/'), 'u) Level 1: Readback OK und State-Wechsel');
+check(!$has($m, '/^(Cycle|Input|Regs|Func|Plan):/'), 'u) Level 1: keine Zyklus- oder Detailzeilen');
+$m = $dbgRun(2);
+check($has($m, '/^Cycle: SOC 50 .*Heartbeat in \d+ s$/') && !$has($m, '/^Input:/'), 'u) Level 2: Zyklus-Zeile mit Heartbeat, keine Details');
+$m = $dbgRun(3);
+check($has($m, '/^Input: SOC 50 %/') && $has($m, '/^Regs: Mod /') && $has($m, '/^Func: MinChg: MIN_CHARGE 600 W/') && $has($m, '/^Plan: /'), 'u) Level 3: Eingaenge, Register, Funktionen, Plan');
+// Heartbeat-Meldung
+$e = $m->ReadAttributeInteger('LastFull');
+$m->WriteAttributeInteger('LastFull', time() - 400);
+$m->Cycle();
+check($has($m, '/^Heartbeat: alle Register neu geschrieben .*Watchdog laeuft wieder 900 s$/'), 'u) Heartbeat mit Watchdog-Hinweis');
 
 echo "\n$count Pruefungen, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);

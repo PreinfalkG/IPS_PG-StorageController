@@ -43,6 +43,7 @@ class StorageController extends IPSModule
         $this->RegisterPropertyFloat('MaxExportW', 12400);
         $this->RegisterPropertyFloat('ExportMarginW', 500);
         $this->RegisterPropertyInteger('CycleSec', 10);
+        $this->RegisterPropertyInteger('DebugLevel', 1);   // 0 Aus, 1 Ereignisse, 2 Zyklus, 3 Details
         $this->RegisterAttributeString('FuncState', '{}');
         $this->RegisterAttributeString('Expect', '');
         $this->RegisterAttributeInteger('LastFull', 0);
@@ -172,7 +173,7 @@ class StorageController extends IPSModule
         } catch (Throwable $e) {
             $this->setIfChanged('State', 'Fehler');
             $this->setIfChanged('Warnings', 'Ausnahme: ' . $e->getMessage());
-            $this->SendDebug('Cycle', 'Ausnahme: ' . $e->getMessage(), 0);
+            $this->logError('Ausnahme im Zyklus: ' . $e->getMessage());
         } finally {
             IPS_SemaphoreLeave($sem);
         }
@@ -204,6 +205,11 @@ class StorageController extends IPSModule
         $res = $controller->step($snap, $this->readSettings(), $state, $regs, $props);
         $this->WriteAttributeString('FuncState', json_encode($res['state']));
 
+        // Level 3: Eingaenge, gelesene Register, Forderung je Funktion
+        if ($this->debugLevel() >= 3) {
+            $this->debugDetails($snap, $regs, $regAge, $res);
+        }
+
         $writes = $res['writes'];
         $status = $res['status'];
         $warnings = $res['warnings'];
@@ -219,18 +225,29 @@ class StorageController extends IPSModule
         $expect = json_decode($this->ReadAttributeString('Expect'), true);
         if ($own && !$props['forceAll'] && is_array($expect) && $res['final'] !== null && $this->sameFinal($expect['final'], $res['final'])) {
             $since = time() - (int)$expect['ts'];
-            if (!empty($writes)) {
+            if ($this->ReadAttributeBoolean('Blocked')) {
+                // bereits gesperrt: nicht weiter zaehlen und nicht erneut melden
+            } elseif (!empty($writes)) {
                 if ($since < self::SETTLE_SEC) {
                     $writes = [];   // auf Readback warten
                 } else {
                     $retries = $this->ReadAttributeInteger('Retries') + 1;
                     $this->WriteAttributeInteger('Retries', $retries);
+                    $this->dbg(1, 'Readback', sprintf('abweichend nach %d s: soll %s, ist %s (Versuch %d/%d)', $since,
+                        $this->fmtRegs($expect['final']), $this->fmtRegs([$regs['mod'], $regs['in'], $regs['out']]), $retries, self::MAX_RETRIES));
                     if ($retries >= self::MAX_RETRIES) {
                         $this->WriteAttributeBoolean('Blocked', true);
+                        $this->logError('Register folgen dem Ziel nicht (' . self::MAX_RETRIES . ' Versuche), Schreiben gesperrt: soll '
+                            . $this->fmtRegs($expect['final']) . ', ist ' . $this->fmtRegs([$regs['mod'], $regs['in'], $regs['out']]));
                     }
                 }
             } else {
                 $this->WriteAttributeInteger('Retries', 0);
+                if (empty($expect['ok'])) {
+                    $this->dbg(1, 'Readback', sprintf('OK nach %d s (%s)', $since, $this->fmtRegs([$regs['mod'], $regs['in'], $regs['out']])));
+                    $expect['ok'] = true;
+                    $this->WriteAttributeString('Expect', json_encode($expect));
+                }
             }
         } else {
             $this->WriteAttributeInteger('Retries', 0);
@@ -241,10 +258,30 @@ class StorageController extends IPSModule
             $warnings[] = 'Register folgen dem Ziel nicht (3 Wiederholungen), Schreiben gesperrt. Ursache pruefen, dann Fehler zuruecksetzen';
         }
 
+        // Ziel-Wechsel (Level 1) vor den Writes ausgeben, damit der Grund direkt ueber den Writes steht
+        $t = $res['target'];
+        $tKey = $t->mod . '|' . ($t->inW === null ? 'frei' : round($t->inW)) . '|' . ($t->outW === null ? 'frei' : round($t->outW));
+        $oldKey = $this->GetBuffer('DbgTarget');
+        if ($tKey !== $oldKey) {
+            $this->SetBuffer('DbgTarget', $tKey);
+            $this->dbg(1, 'Target', ($oldKey === '' ? 'Start: ' : str_replace('|', ' / ', $oldKey) . ' -> ') . sprintf('Mod %d / In %s / Out %s | %s',
+                $t->mod, $t->inW === null ? 'frei' : round($t->inW) . ' W', $t->outW === null ? 'frei' : round($t->outW) . ' W',
+                $t->reasons ? implode('; ', $t->reasons) : 'keine Forderung'));
+        }
+        if ($this->debugLevel() >= 3) {
+            $this->dbg(3, 'Plan', ($writes ? 'schreiben: ' . $this->fmtWriteList($writes) : 'nichts zu schreiben')
+                . ' | bei vollem Eigentum: ' . ($res['wouldWrite'] ? $this->fmtWriteList($res['wouldWrite']) : 'nichts'));
+        }
+
         if (!empty($writes)) {
-            $this->execWrites($writes);
-            $this->WriteAttributeString('Expect', json_encode(['final' => $res['final'], 'ts' => time()]));
+            $this->execWrites($writes, $regs, $snap->wChaMax);
+            $this->WriteAttributeString('Expect', json_encode(['final' => $res['final'], 'ts' => time(), 'ok' => false]));
             $this->WriteAttributeInteger('OwnedBits', $this->ReadAttributeInteger('OwnedBits') | $this->ownBits());
+            if ($props['forceAll']) {
+                $rvrt = (int)$this->ReadPropertyInteger('RvrtSec');
+                $this->dbg(1, 'Heartbeat', 'alle Register neu geschrieben (alle ' . $hbSec . ' s)'
+                    . ($rvrt > 0 && $res['final'] !== null && (int)$res['final'][0] !== 0 ? ', Watchdog laeuft wieder ' . $rvrt . ' s' : ''));
+            }
         }
         if ($props['forceAll']) {
             $this->WriteAttributeInteger('LastFull', time());
@@ -253,11 +290,23 @@ class StorageController extends IPSModule
         if ($this->gridSourceInvalid()) {
             $warnings[] = 'Netzdaten: MASTER Grid Smart Meter ohne gueltige Quelle (Source = 0)';
         }
+        // Watchdog: eigene Seite aktiv (Mod != 0), aber lange kein Write mehr -> der GEN24 setzt bald zurueck
+        $rvrt = (int)$this->ReadPropertyInteger('RvrtSec');
+        $lastWrite = (int)$this->GetValue('Last_Write');
+        if ($own && $rvrt > 0 && $lastWrite > 0 && (int)$regs['mod'] !== 0 && time() - $lastWrite > $rvrt * 2 / 3) {
+            $warnings[] = 'Watchdog: seit ' . (time() - $lastWrite) . ' s kein Write, der GEN24 setzt nach ' . $rvrt . ' s zurueck';
+        }
 
-        $t = $res['target'];
+        $warnText = implode(' | ', $warnings);
+        if ($warnText !== $this->GetValue('Warnings')) {
+            $this->dbg(1, 'Warn', $warnText === '' ? 'keine Warnungen mehr' : $warnText);
+        }
+        if ($status !== $this->GetValue('State')) {
+            $this->dbg(1, 'State', ($this->GetValue('State') === '' ? '-' : $this->GetValue('State')) . ' -> ' . $status);
+        }
         $this->setIfChanged('State', $status);
         $this->setIfChanged('Decision_Reason', $res['log']);
-        $this->setIfChanged('Warnings', implode(' | ', $warnings));
+        $this->setIfChanged('Warnings', $warnText);
         $this->setIfChanged('Target_Mod', $t->mod);
         $this->setIfChanged('Target_InWRte_W', $t->inW === null ? -1.0 : (float)$t->inW);
         $this->setIfChanged('Target_OutWRte_W', $t->outW === null ? -1.0 : (float)$t->outW);
@@ -266,7 +315,100 @@ class StorageController extends IPSModule
             $would[] = $w[0] . '=' . $w[1];
         }
         $this->setIfChanged('WouldWrite', implode(', ', $would));
-        $this->SendDebug('Cycle', $res['log'], 0);
+        if ($this->debugLevel() >= 2) {
+            $line = $res['log'];
+            if ($own && !$regStale) {
+                $line .= ' | Heartbeat in ' . max(0, $hbSec - (time() - $this->ReadAttributeInteger('LastFull'))) . ' s';
+            }
+            $this->dbg(2, 'Cycle', $line);
+        }
+    }
+
+    // ---- Debug ---------------------------------------------------------
+
+    private function debugLevel(): int
+    {
+        return (int)$this->ReadPropertyInteger('DebugLevel');
+    }
+
+    /** Debug-Ausgabe, wenn das eingestellte Level mindestens $level ist. */
+    private function dbg(int $level, string $cat, string $msg): void
+    {
+        if ($this->debugLevel() >= $level) {
+            $this->SendDebug($cat, $msg, 0);
+        }
+    }
+
+    /** Fehler: immer ins Meldungsfenster (KL_ERROR), ab Level 1 auch ins Debug. */
+    private function logError(string $msg): void
+    {
+        $this->LogMessage($msg, KL_ERROR);
+        $this->dbg(1, 'Error', $msg);
+    }
+
+    private function debugDetails(StorcSnapshot $s, array $regs, ?float $regAge, array $res): void
+    {
+        $age = function ($a) {
+            return $a === null ? '?' : round($a) . ' s';
+        };
+        $w = function ($v) {
+            return $v === null ? '-' : round($v) . ' W';
+        };
+        $src = $this->val('GridSourceVar');
+        $this->dbg(3, 'Input', sprintf('SOC %s %% (%s) | Netz Bezug %s / Einsp. %s (Quelle %s, %s) | Batterie %s | PV %s | WChaMax %s',
+            $s->soc === null ? '?' : round($s->soc, 1), $age($s->socAgeSec), $w($s->gridImportW), $w($s->gridExportW),
+            $src === null ? '-' : (int)$src, $age($s->gridAgeSec), $w($s->batteryW), $w($s->pvTotalW), $w($s->wChaMax)));
+        $this->dbg(3, 'Regs', sprintf('Mod %d | In %s | Out %s | MinRsv %s | Rvrt %s | ChaGri %s | Alter %s',
+            $regs['mod'], $this->pct($regs['in']), $this->pct($regs['out']), $regs['minRsv'] === null ? '-' : $this->pct((float)$regs['minRsv']),
+            $regs['rvrt'] === null ? '-' : $regs['rvrt'] . ' s', $regs['chaGri'] === null ? '-' : $regs['chaGri'], $age($regAge)));
+        if (empty($res['requests'])) {
+            $this->dbg(3, 'Func', 'keine Auswertung (SOC ungueltig oder veraltet)');
+            return;
+        }
+        $parts = [];
+        foreach ($res['requests'] as $id => $req) {
+            $parts[] = $id . ': ' . ($req === null ? '-' : $req->kind . ' ' . round($req->watts) . ' W (' . $req->reason . ')');
+        }
+        $this->dbg(3, 'Func', implode(' | ', $parts));
+    }
+
+    private function pct(float $v): string
+    {
+        return number_format($v, 2, ',', '') . ' %';
+    }
+
+    /** [mod, in, out] lesbar */
+    private function fmtRegs(array $f): string
+    {
+        return sprintf('Mod %d, In %s, Out %s', (int)$f[0], $this->pct((float)$f[1]), $this->pct((float)$f[2]));
+    }
+
+    private function fmtWriteList(array $writes): string
+    {
+        $out = [];
+        foreach ($writes as $w) {
+            $out[] = $w[0] . '=' . $w[1];
+        }
+        return implode(', ', $out);
+    }
+
+    /** Eine Write-Zeile mit Registername, altem und neuem Wert, bei Raten auch in Watt. */
+    private function fmtWrite(string $reg, $old, $new, ?float $wChaMax): string
+    {
+        switch ($reg) {
+            case 'mod':
+                $bits = ['keine', 'In', 'Out', 'In+Out'];
+                return sprintf('StorCtl_Mod %s -> %d (Bits: %s)', $old === null ? '?' : (int)$old, (int)$new, $bits[(int)$new & 3]);
+            case 'in':
+            case 'out':
+                $watt = $wChaMax !== null && $wChaMax > 0 ? sprintf(' (%d W)', round((float)$new * $wChaMax / 100)) : '';
+                return sprintf('%s %s -> %s%s', $reg === 'in' ? 'InWRte' : 'OutWRte', $old === null ? '?' : $this->pct((float)$old), $this->pct((float)$new), $watt);
+            case 'minRsv':
+                return sprintf('MinRsvPct %s -> %s', $old === null ? '?' : $this->pct((float)$old), $this->pct((float)$new));
+            case 'rvrt':
+                return sprintf('InOutWRte_RvrtTms (Watchdog) %s -> %d s', $old === null ? '?' : (int)$old . ' s', (int)$new);
+        }
+        return $reg . ' = ' . $new;
     }
 
     private function buildSnapshot(): ?StorcSnapshot
@@ -320,10 +462,11 @@ class StorageController extends IPSModule
         $p['ownOut'] = $out;
         $actuator = new StorcActuator();
         $plan = $actuator->plan($regs, StorcTarget::release($why), $p);
-        $this->execWrites($plan['writes']);
+        $this->dbg(1, 'Release', $why . ': ' . ($in && $out ? 'beide Seiten' : ($in ? 'InWRte-Seite' : 'OutWRte-Seite'))
+            . ($plan['writes'] ? '' : ', Register bereits frei'));
+        $this->execWrites($plan['writes'], $regs, $this->val('WChaMaxVar'));
         $this->WriteAttributeString('Expect', '');
         $this->WriteAttributeInteger('OwnedBits', $this->ReadAttributeInteger('OwnedBits') & ~(($in ? 1 : 0) | ($out ? 2 : 0)));
-        $this->SendDebug('Release', $why . ': ' . json_encode($plan['writes']), 0);
     }
 
     private function readRegs(): ?array
@@ -393,7 +536,7 @@ class StorageController extends IPSModule
     }
 
     /** Fuehrt die Writes nacheinander aus (mindestens 1 s Abstand, nie parallel). */
-    private function execWrites(array $writes): void
+    private function execWrites(array $writes, array $regs, ?float $wChaMax): void
     {
         $ok = 0;
         $err = 0;
@@ -403,21 +546,24 @@ class StorageController extends IPSModule
             $id = $prop === null ? 0 : $this->varId($prop);
             if ($id <= 0) {
                 $err++;
-                $this->SendDebug('Write', 'Register ' . $w[0] . ' nicht zugeordnet, uebersprungen', 0);
+                $this->logError('Write: Register ' . $w[0] . ' nicht zugeordnet, uebersprungen');
                 continue;
             }
+            $text = $this->fmtWrite($w[0], $regs[$w[0]] ?? null, $w[1], $wChaMax);
+            $regs[$w[0]] = $w[1];   // fuer folgende Zeilen gilt der neue Wert als alt
             try {
                 $value = ($w[0] === 'mod' || $w[0] === 'rvrt') ? (int)$w[1] : (float)$w[1];
                 $res = @RequestAction($id, $value);
                 if ($res === false) {
                     $err++;
+                    $this->logError('Write fehlgeschlagen: ' . $text);
                 } else {
                     $ok++;
+                    $this->dbg(1, 'Write', $text);
                 }
-                $this->SendDebug('Write', $w[0] . ' = ' . $w[1], 0);
             } catch (Throwable $e) {
                 $err++;
-                $this->SendDebug('Write', $w[0] . ' Fehler: ' . $e->getMessage(), 0);
+                $this->logError('Write fehlgeschlagen: ' . $text . ' (' . $e->getMessage() . ')');
             }
             if ($i < $n - 1) {
                 IPS_Sleep(1100);

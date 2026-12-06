@@ -49,12 +49,13 @@ class StorcController
      * @param array $settings Settings-Variablen (ident => Wert)
      * @param array $state    Zustand des letzten Zyklus (Hysterese je Funktion)
      * @param array $regs     aktuelle Registerwerte (siehe StorcActuator::plan)
-     * @return array state, target, writes, wouldWrite, final, status, log, warnings
+     * @return array state, target, writes, wouldWrite, final, status, log, warnings, requests (je Funktions-ID)
      */
     public function step(StorcSnapshot $s, array $settings, array $state, array $regs, array $props = []): array
     {
         $p = array_merge(self::defaultProps(), $props);
         $own = $p['ownIn'] || $p['ownOut'];
+        $byFunc = [];   // Forderung je Funktion (null = keine), fuer Debug-Ausgaben
 
         if (!$s->socValid((float)$p['socMaxAgeSec'])) {
             $target = StorcTarget::release('SOC ungueltig oder veraltet -> Freigabe');
@@ -65,6 +66,7 @@ class StorcController
                 $fs = $state[$f->id()] ?? [];
                 $req = $f->evaluate($s, $settings, $fs, (float)$p['hyst']);
                 $state[$f->id()] = $fs;
+                $byFunc[$f->id()] = $req;
                 if ($req !== null) {
                     $requests[] = $req;
                 }
@@ -103,6 +105,7 @@ class StorcController
             'status' => $status,
             'log' => $log,
             'warnings' => array_merge($warn, $plan['warnings']),
+            'requests' => $byFunc,
         ];
     }
 }

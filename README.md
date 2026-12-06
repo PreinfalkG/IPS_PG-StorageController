@@ -80,7 +80,11 @@ Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
   Limit Battery Charge „ab SOC“ (SOC >= Schwelle), Limit Battery Discharge „unter SOC“ (SOC < Schwelle),
   Min Battery Charge „unter (Ziel-)SOC“ (SOC < Ziel), Min Battery Discharge „ueber (Untergrenze) SOC“ (SOC > Untergrenze).
   Die Variablennamen zeigen das an („Stufe 1 ab SOC“, „Stufe 1 max W“). Alte Standardnamen werden beim Uebernehmen umbenannt, eigene Namen bleiben.
-- Modul-Test (49 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
+- Debug (`DebugLevel`, Standard 1): 0 Aus, 1 Ereignisse (Target, Write mit altem/neuem Wert und Watt, Readback, Heartbeat,
+  State, Warn, Release), 2 zusaetzlich eine Cycle-Zeile pro Zyklus mit Restzeit bis zum Heartbeat, 3 zusaetzlich Input, Regs,
+  Func (Forderung je Funktion) und Plan. Fehler (fehlgeschlagener Write, Schreibsperre, Ausnahme) stehen unabhaengig davon
+  im Meldungsfenster (KL_ERROR). Warnung, wenn bei eigener Seite und Mod != 0 laenger als 2/3 der Watchdog-Zeit kein Write kam.
+- Modul-Test (62 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
 - Readback: nach einem Write wartet das Modul 6 s, wiederholt bis zu 3-mal und sperrt dann das Schreiben (Button "Fehler zuruecksetzen").
 - Nicht enthalten: Spitzenkappung, Wallbox, Forecast (kommen als zusaetzliche Funktionen).
 - Beide Richtungen 0 W: Entladung auf `fallbackW` (50 W), laut Community lehnt der GEN24 beides auf 0 ab. Am Geraet zu verifizieren.
