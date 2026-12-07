@@ -1,0 +1,13 @@
+{
+    "id": "{7E3C2A91-5D4B-4F8E-9A21-3C6B8D0E4F17}",
+    "name": "Energy Report",
+    "type": 3,
+    "vendor": "PG",
+    "aliases": [],
+    "parentRequirements": [],
+    "childRequirements": [],
+    "implemented": [],
+    "prefix": "STORR",
+    "url": "",
+    "help": ""
+}

@@ -212,6 +212,10 @@ Status-Variablen: `Peak_QuarterAvgW` (laufendes Mittel), `Peak_ProjectedW` (Prog
    Erhöhung ab 300 W sofort, Absenkung ab 300 W nach 30 s; ohne frische Netzdaten gilt `WbDis_Manual_W` (Standard 400 W).
    Standard-Stufen AUTO: unter 95 % max 1500 W, unter 85 % max 100 W, Stufe 3 aus.
 3. Modul `EnergyReport` mit Wallbox-Reporting. Danach den alten Wallbox Controller löschen.
+   ✔ Code v1 07.12.2026 (Präfix `STORR`): Wallbox-Ladungen und Viertelstunden-Messung mit Monatsmaximum und Leistungspreis.
+   Entscheidungen 07.12.: Umfang Wallbox + Viertelstunden; PV- und Batterieanteil kosten die Einspeisevergütung;
+   Summen starten bei 0 (alte Gesamtsummen nicht übernommen). Tests: Kern 37/37, Modul 24/24. Offen: in IPS anlegen und prüfen,
+   danach alten Wallbox Controller löschen. Später: SNAP/WiNAP-Netzentgelte zeitabhängig, Wallbox-Energiezähler (34940) statt Leistungsintegration.
 4. Spitzenkappung: zuerst Messung/Reporting der Viertelstunden (Beobachten), dann `STAGE_OVERRIDE` im Arbiter, dann Kappen + Reserve, zuletzt Nachladen.
 5. Forecast-Baustein, danach die Forecast-Bedingungen in Peak/MinChg und eventuell „Mittags laden“.
 

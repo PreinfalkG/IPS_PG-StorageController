@@ -1,0 +1,46 @@
+{
+    "elements": [
+        {"type": "Label", "caption": "Energy Report: Viertelstunden-Spitzen (Leistungspreis) und Wallbox-Ladungen. Liest nur, schreibt nie auf den GEN24."},
+        {"type": "CheckBox", "name": "Enabled", "caption": "Aktiv"},
+        {"type": "Select", "name": "DebugLevel", "caption": "Debug", "options": [
+            {"caption": "0 Aus", "value": 0},
+            {"caption": "1 Ereignisse (Viertelstunde, Maximum, Ladung, Monat)", "value": 1},
+            {"caption": "2 + Zyklus-Zeile", "value": 2}
+        ]},
+        {"type": "ExpansionPanel", "caption": "Eingaenge Netz und Batterie (MASTER Grid Smart Meter, 160 MPPT)", "items": [
+            {"type": "SelectVariable", "width": "750px", "name": "GridImportVar", "caption": "Netzbezug momentan (P_1_7_0, W)"},
+            {"type": "SelectVariable", "width": "750px", "name": "GridSourceVar", "caption": "Aktive Quelle (Source, 0 = keine gueltigen Netzdaten)"},
+            {"type": "SelectVariable", "width": "750px", "name": "TriggerVar", "caption": "Trigger fuer den Zyklus (LastUpdate, leer = Netzbezug)"},
+            {"type": "SelectVariable", "width": "750px", "name": "BatteryPowerVar", "caption": "Batterieleistung (160 MPPT, BatteryPower, W, positiv = Laden)"},
+            {"type": "SelectVariable", "width": "750px", "name": "MpptAliveVar", "caption": "Lebenszeichen 160 MPPT (VA_LastUpdate) - Frische der Batterieleistung"},
+            {"type": "NumberSpinner", "name": "GridMaxAgeSec", "caption": "Max. Alter Netzdaten und Batterieleistung (s)", "minimum": 5, "suffix": " s"},
+            {"type": "NumberSpinner", "name": "CycleSec", "caption": "Timer-Ersatz, wenn kein Trigger kommt (s)", "minimum": 5, "suffix": " s"}
+        ]},
+        {"type": "ExpansionPanel", "caption": "Wallbox", "items": [
+            {"type": "SelectVariable", "width": "750px", "name": "WallboxPowerVar", "caption": "Wallbox-Leistung (PowerMeter #08 F80, Leistung Gesamt, W)"},
+            {"type": "NumberSpinner", "name": "WallboxMaxAgeSec", "caption": "Max. Alter Wallbox-Leistung (s)", "minimum": 5, "suffix": " s"},
+            {"type": "NumberSpinner", "name": "WbStartW", "caption": "Ladung beginnt ab (W)", "minimum": 0, "suffix": " W"},
+            {"type": "NumberSpinner", "name": "WbStopDelaySec", "caption": "Ladung endet nach so langer Zeit darunter (s)", "minimum": 0, "suffix": " s"},
+            {"type": "NumberSpinner", "name": "HistoryCount", "caption": "Anzahl Ladungen in der Liste", "minimum": 1, "maximum": 200}
+        ]},
+        {"type": "ExpansionPanel", "caption": "Tarif (ct/kWh)", "items": [
+            {"type": "Label", "caption": "Netzanteil = Energiepreis + Netzentgelte + Abgaben. Die Energiepreis-Variable darf fix oder dynamisch sein."},
+            {"type": "SelectVariable", "width": "750px", "name": "PriceEnergyVar", "caption": "Energiepreis (ct/kWh)"},
+            {"type": "SelectVariable", "width": "750px", "name": "PriceGridFeeVar", "caption": "Netzentgelte (ct/kWh)"},
+            {"type": "SelectVariable", "width": "750px", "name": "PriceLeviesVar", "caption": "Abgaben (ct/kWh)"},
+            {"type": "Label", "caption": "PV- und Batterieanteil werden mit der Einspeiseverguetung bewertet (entgangener Erloes)."},
+            {"type": "SelectVariable", "width": "750px", "name": "FeedInVar", "caption": "Einspeiseverguetung (ct/kWh), leer = fester Wert unten"},
+            {"type": "NumberSpinner", "name": "FeedInCt", "caption": "Einspeiseverguetung fest (ct/kWh)", "digits": 2, "minimum": 0, "suffix": " ct"}
+        ]},
+        {"type": "ExpansionPanel", "caption": "Leistungspreis (SNE-G-V, Monatsmaximum der Viertelstunden)", "items": [
+            {"type": "NumberSpinner", "name": "PeakThresholdKW", "caption": "Staffelgrenze (kW)", "digits": 1, "minimum": 0, "suffix": " kW"},
+            {"type": "NumberSpinner", "name": "PeakPriceLow", "caption": "Preis bis zur Staffelgrenze (EUR/kW/Monat)", "digits": 2, "minimum": 0, "suffix": " €"},
+            {"type": "NumberSpinner", "name": "PeakPriceHigh", "caption": "Preis fuer den Anteil darueber (EUR/kW/Monat)", "digits": 2, "minimum": 0, "suffix": " €"},
+            {"type": "NumberSpinner", "name": "PeakMinKW", "caption": "Mindestbemessung (kW)", "digits": 1, "minimum": 0, "suffix": " kW"}
+        ]}
+    ],
+    "actions": [
+        {"type": "Button", "caption": "Jetzt auswerten", "onClick": "STORR_Cycle($id);"}
+    ],
+    "status": []
+}

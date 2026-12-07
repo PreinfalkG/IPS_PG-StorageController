@@ -61,10 +61,31 @@ Arbiter, Actuator und Controller bleiben unveraendert, spaetere Stufen (z. B. `S
 - Freigabe: beim Deaktivieren und beim Entfernen eines Eigentums-Hakens gibt das Modul die betroffene Seite frei (Bit loeschen, Rate 100 %).
   Beim Loeschen der Instanz oder beim Herunterfahren von IP-Symcon greift der Watchdog (RvrtTms 900 s).
 
+## Modul Energy Report (Praefix STORR, 07.12.2026)
+
+Zweites Modul der Bibliothek (`EnergyReport/`, Kern `libs/Report/EnergyReport.php`). Liest nur, schreibt nie auf den GEN24.
+Takt wie der Controller: Trigger auf `LastUpdate` des MASTER Grid Smart Meter, Timer `CycleSec` als Ersatz.
+
+- **Viertelstunden (Leistungspreis):** Mittel der Bezugsleistung (P_1_7_0) je fester Viertelstunde, Monatsmaximum mit Zeitpunkt,
+  Vormonat, geschaetzter Leistungspreis (Anteil bis 10 kW 2,57 EUR, darueber 3,86 EUR je kW und Monat, mindestens 2 kW, kW auf 2 Stellen).
+  Eine Viertelstunde zaehlt zum Monat ihres Beginns (23:45-24:00 gehoert zum alten Monat). Ohne gueltige Netzdaten
+  (Source 0 oder aelter als `GridMaxAgeSec`) fehlt die Zeit; mit weniger als 50 % Abdeckung zaehlt die Viertelstunde nicht.
+  Pausen ueber 30 s (z. B. IPS-Neustart) werden nicht ueberbrueckt.
+- **Wallbox:** Ladung ab `WbStartW` (1000 W), Ende nach `WbStopDelaySec` (300 s) darunter. Je Takt: Netz = min(Wallbox, Bezug),
+  Batterie = min(Rest, Batterie-Entladung), PV = Rest. Ohne gueltigen Bezug zaehlt alles als Netz.
+  Kosten: Netz x (Energiepreis + Netzentgelte + Abgaben), PV und Batterie x Einspeiseverguetung (Variable oder fester Wert).
+  Summen fuer laufende Ladung, Monat, Jahr und gesamt (Start bei 0), letzte Ladung als Text, Liste der letzten 20 Ladungen als HTML.
+- Zuordnung: Netzbezug 52482, Source 48022, Trigger 56304, Batterie 23730, Lebenszeichen 45508, Wallbox 29002,
+  Energiepreis 48332, Netzentgelte 54190, Abgaben 54157, Einspeiseverguetung: Variable oder fester Wert im Formular.
+- Archivierung: Die Variablen fuer Monatsmaximum und Summen bei Bedarf selbst im Archiv aktivieren.
+- Zustand: laufend im Puffer, dauerhaft im Attribut `State` (bei Ereignissen und alle 60 s).
+
 ## Tests ausfuehren
 
-    php tests/run.php          # Kern: Funktionen, Arbiter, Actuator, Fuzz
-    php tests/ModuleTest.php   # Modul gegen einen IPS-Mock und den GEN24-Simulator
+    php tests/run.php              # Kern: Funktionen, Arbiter, Actuator, Fuzz
+    php tests/ModuleTest.php       # Modul gegen einen IPS-Mock und den GEN24-Simulator
+    php tests/ReportTest.php       # Energy-Report-Kern (37 Pruefungen)
+    php tests/ReportModuleTest.php # Energy-Report-Modul gegen einen IPS-Mock (24 Pruefungen)
 
 Kern-Tests: 106 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
 Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
