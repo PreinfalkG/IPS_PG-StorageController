@@ -50,7 +50,7 @@ abstract class StorcFunctionBase
             $base = $this->title() . ' Stufe ' . $i . ' ';
             // fruehere Standardnamen: bis 05.12.2026 "Stufe n SOC", kurz danach "Stufe n bis SOC"
             $out[] = [$id . '_Stufe' . $i . '_SOC', $base . $this->stepSocLabel(), 'int', $this->defaultStepSoc($i), [$base . 'SOC', $base . 'bis SOC']];
-            $out[] = [$id . '_Stufe' . $i . '_W', $base . $this->stepWLabel(), 'float', $this->defaultManualW(), [$base . 'W']];
+            $out[] = [$id . '_Stufe' . $i . '_W', $base . $this->stepWLabel(), 'float', $this->defaultStepW($i), [$base . 'W']];
         }
         return $out;
     }
@@ -70,6 +70,11 @@ abstract class StorcFunctionBase
     protected function defaultManualW(): float
     {
         return -1.0;
+    }
+
+    protected function defaultStepW(int $i): float
+    {
+        return $this->defaultManualW();
     }
 
     protected function defaultStepSoc(int $i): int

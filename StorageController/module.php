@@ -28,7 +28,7 @@ class StorageController extends IPSModule
         $this->RegisterPropertyBoolean('OwnOutSide', false);
         foreach (['SocVar', 'WChaMaxVar', 'BatteryPowerVar', 'GridImportVar', 'GridExportVar', 'GridSourceVar', 'PvTotalVar',
                      'TriggerVar', 'RegMod', 'RegIn', 'RegOut', 'RegChaGri', 'RegMinRsv', 'RegRvrt',
-                     'StorageAliveVar', 'MpptAliveVar'] as $p) {
+                     'StorageAliveVar', 'MpptAliveVar', 'WallboxPowerVar'] as $p) {
             $this->RegisterPropertyInteger($p, 0);
         }
         $this->RegisterPropertyInteger('Steps', 3);
@@ -38,6 +38,7 @@ class StorageController extends IPSModule
         $this->RegisterPropertyFloat('SocHyst', 1.0);
         $this->RegisterPropertyInteger('SocMaxAgeSec', 15);
         $this->RegisterPropertyInteger('GridMaxAgeSec', 15);
+        $this->RegisterPropertyInteger('WallboxMaxAgeSec', 30);
         $this->RegisterPropertyInteger('HeartbeatSec', 300);
         $this->RegisterPropertyInteger('RvrtSec', 900);
         $this->RegisterPropertyFloat('MaxExportW', 12400);
@@ -95,6 +96,7 @@ class StorageController extends IPSModule
         $this->RegisterVariableInteger('Last_Write', 'Last Write', '~UnixTimestamp', 570);
         $this->RegisterVariableInteger('Write_OK_Cnt', 'Write OK Cnt', '', 580);
         $this->RegisterVariableInteger('Write_Err_Cnt', 'Write Err Cnt', '', 590);
+        $this->RegisterVariableBoolean('Wallbox_Charging', 'Wallbox Charging', '', 600);
 
         // Ereignisgesteuert: Trigger-Variable (MASTER Grid Smart Meter LastUpdate, 5 s), sonst Netzbezug, sonst SOC
         foreach ($this->GetMessageList() as $senderId => $messages) {
@@ -204,6 +206,11 @@ class StorageController extends IPSModule
         $controller = new StorcController(StorcRegistry::defaultFunctions((int)$this->ReadPropertyInteger('Steps')));
         $res = $controller->step($snap, $this->readSettings(), $state, $regs, $props);
         $this->WriteAttributeString('FuncState', json_encode($res['state']));
+        $wbChg = !empty($res['state']['WbDis']['chg']);
+        if ($wbChg !== (bool)$this->GetValue('Wallbox_Charging')) {
+            $this->dbg(1, 'Wallbox', $wbChg ? 'Ladung erkannt (' . round((float)$snap->wallboxW) . ' W)' : 'Ladung beendet');
+            $this->SetValue('Wallbox_Charging', $wbChg);
+        }
 
         // Level 3: Eingaenge, gelesene Register, Forderung je Funktion
         if ($this->debugLevel() >= 3) {
@@ -290,6 +297,10 @@ class StorageController extends IPSModule
         if ($this->gridSourceInvalid()) {
             $warnings[] = 'Netzdaten: MASTER Grid Smart Meter ohne gueltige Quelle (Source = 0)';
         }
+        $wbWarn = $this->wallboxWarning();
+        if ($wbWarn !== '') {
+            $warnings[] = $wbWarn;
+        }
         // Watchdog: eigene Seite aktiv (Mod != 0), aber lange kein Write mehr -> der GEN24 setzt bald zurueck
         $rvrt = (int)$this->ReadPropertyInteger('RvrtSec');
         $lastWrite = (int)$this->GetValue('Last_Write');
@@ -355,9 +366,10 @@ class StorageController extends IPSModule
             return $v === null ? '-' : round($v) . ' W';
         };
         $src = $this->val('GridSourceVar');
-        $this->dbg(3, 'Input', sprintf('SOC %s %% (%s) | Netz Bezug %s / Einsp. %s (Quelle %s, %s) | Batterie %s | PV %s | WChaMax %s',
+        $this->dbg(3, 'Input', sprintf('SOC %s %% (%s) | Netz Bezug %s / Einsp. %s (Quelle %s, %s) | Batterie %s | PV %s | WChaMax %s | Wallbox %s (%s)',
             $s->soc === null ? '?' : round($s->soc, 1), $age($s->socAgeSec), $w($s->gridImportW), $w($s->gridExportW),
-            $src === null ? '-' : (int)$src, $age($s->gridAgeSec), $w($s->batteryW), $w($s->pvTotalW), $w($s->wChaMax)));
+            $src === null ? '-' : (int)$src, $age($s->gridAgeSec), $w($s->batteryW), $w($s->pvTotalW), $w($s->wChaMax),
+            $w($s->wallboxW), $age($this->age('WallboxPowerVar'))));
         $this->dbg(3, 'Regs', sprintf('Mod %d | In %s | Out %s | MinRsv %s | Rvrt %s | ChaGri %s | Alter %s',
             $regs['mod'], $this->pct($regs['in']), $this->pct($regs['out']), $regs['minRsv'] === null ? '-' : $this->pct((float)$regs['minRsv']),
             $regs['rvrt'] === null ? '-' : $regs['rvrt'] . ' s', $regs['chaGri'] === null ? '-' : $regs['chaGri'], $age($regAge)));
@@ -432,7 +444,30 @@ class StorageController extends IPSModule
             return $a !== null;
         });
         $s->gridAgeSec = $ages ? max($ages) : null;
+        $s->gridMaxAgeSec = (float)$this->ReadPropertyInteger('GridMaxAgeSec');
+        $s->now = time();
+        // Wallbox-Leistung nur, wenn frisch (veraltet zaehlt fuer die Ladeerkennung als "keine Leistung")
+        $wbAge = $this->age('WallboxPowerVar');
+        if ($wbAge === null || $wbAge <= $this->ReadPropertyInteger('WallboxMaxAgeSec')) {
+            $s->wallboxW = $this->val('WallboxPowerVar');
+        }
         return $s;
+    }
+
+    /** Warnung, wenn Wallbox Discharge Limit aktiv ist, die Wallbox-Leistung aber fehlt oder veraltet ist. */
+    private function wallboxWarning(): string
+    {
+        if ((int)$this->GetValue('WbDis_Mode') === 0) {
+            return '';
+        }
+        if ($this->varId('WallboxPowerVar') === 0) {
+            return 'Wallbox Discharge Limit aktiv, aber keine Wallbox-Leistung zugeordnet';
+        }
+        $a = $this->age('WallboxPowerVar');
+        if ($a !== null && $a > $this->ReadPropertyInteger('WallboxMaxAgeSec')) {
+            return 'Wallbox-Leistung veraltet (' . round($a) . ' s)';
+        }
+        return '';
     }
 
     /** true, wenn eine Source-Variable zugeordnet ist und 0 (keine gueltige Quelle) meldet. */
@@ -637,8 +672,14 @@ class StorageController extends IPSModule
 
     private function profileFor(string $ident, string $type): string
     {
+        if ($ident === 'WbDis_Mode') {
+            return 'STORC.ModeWb';
+        }
         if (substr($ident, -5) === '_Mode') {
             return 'STORC.Mode';
+        }
+        if (substr($ident, -3) === 'Sec') {
+            return 'STORC.Seconds';
         }
         if ($ident === 'Reserve_SOC' || substr($ident, -4) === '_SOC' || substr($ident, -9) === 'TargetSOC' || substr($ident, -8) === 'FloorSOC') {
             return 'STORC.Percent';
@@ -663,6 +704,19 @@ class StorageController extends IPSModule
         // Raster ab -50 in 50-W-Schritten: -50 = aus, 0 = sperren, dann 50, 100, ... (vorher ab -1 -> 99, 599 W)
         // Wird auch bei bestehendem Profil gesetzt, damit ein Modul-Update das Raster korrigiert.
         IPS_SetVariableProfileValues('STORC.Watt', -50, 9500, 50);
+        if (!IPS_VariableProfileExists('STORC.ModeWb')) {
+            IPS_CreateVariableProfile('STORC.ModeWb', 1);
+            IPS_SetVariableProfileValues('STORC.ModeWb', 0, 3, 1);
+            IPS_SetVariableProfileAssociation('STORC.ModeWb', 0, 'OFF', '', -1);
+            IPS_SetVariableProfileAssociation('STORC.ModeWb', 1, 'AUTO', '', -1);
+            IPS_SetVariableProfileAssociation('STORC.ModeWb', 2, 'MANUELL', '', -1);
+            IPS_SetVariableProfileAssociation('STORC.ModeWb', 3, 'DYNAMISCH', '', -1);
+        }
+        if (!IPS_VariableProfileExists('STORC.Seconds')) {
+            IPS_CreateVariableProfile('STORC.Seconds', 1);
+            IPS_SetVariableProfileText('STORC.Seconds', '', ' s');
+            IPS_SetVariableProfileValues('STORC.Seconds', 0, 1800, 30);
+        }
         if (!IPS_VariableProfileExists('STORC.Percent')) {
             IPS_CreateVariableProfile('STORC.Percent', 1);
             IPS_SetVariableProfileText('STORC.Percent', '', ' %');

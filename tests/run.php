@@ -303,12 +303,116 @@ run($ctl, $sim, snap(27), $setR, $st, $live);
 check($sim->r['mod'] === 1, 'T16 SOC 27 ueber Reserve + Hysterese: aktiv');
 check(count(StorcRegistry::globalSchema()) === 1 && StorcRegistry::globalSchema()[0][0] === 'Reserve_SOC', 'T16 globale Settings: Reserve_SOC');
 
+// ---------- T17: Wallbox Discharge Limit (WbDis) ----------
+function snapW(float $soc, ?float $wb, int $now, ?float $imp = null, ?float $exp = null, ?float $batt = null): StorcSnapshot
+{
+    $s = snap($soc);
+    $s->wallboxW = $wb;
+    $s->now = $now;
+    $s->gridImportW = $imp;
+    $s->gridExportW = $exp;
+    $s->batteryW = $batt;
+    $s->gridAgeSec = 2.0;
+    return $s;
+}
+$schemaW = array_column(StorcRegistry::schema(StorcRegistry::defaultFunctions(3)), null, 0);
+check(isset($schemaW['WbDis_Mode'], $schemaW['WbDis_Manual_W'], $schemaW['WbDis_StartW'], $schemaW['WbDis_StopDelaySec'], $schemaW['WbDis_Stufe3_W']),
+    'T17 Schema: WbDis-Variablen vorhanden');
+check($schemaW['WbDis_StartW'][3] === 1000.0 && $schemaW['WbDis_StopDelaySec'][3] === 300 && $schemaW['WbDis_Mode'][3] === 0,
+    'T17 Standard: Start 1000 W, Stop-Verzoegerung 300 s, Mode OFF');
+check($schemaW['WbDis_Stufe1_SOC'][3] === 95 && $schemaW['WbDis_Stufe1_W'][3] === 1500.0 && $schemaW['WbDis_Stufe2_SOC'][3] === 85
+    && $schemaW['WbDis_Stufe2_W'][3] === 100.0 && $schemaW['WbDis_Stufe3_W'][3] === -1.0, 'T17 Standard-Stufen 95 %/1500 W, 85 %/100 W, Stufe 3 aus');
+check($schemaW['WbDis_Stufe1_SOC'][1] === 'Wallbox Discharge Limit Stufe 1 unter SOC', 'T17 Name "Stufe 1 unter SOC"');
+
+// MANUELL mit Ladeerkennung und Ende-Verzoegerung
+$set = settingsOf(['WbDis_Mode' => 2]);   // Manual_W 400
+$sim = new Gen24Sim();
+$st = [];
+run($ctl, $sim, snapW(50, 0, 1000), $set, $st, $live);
+check($sim->r['mod'] === 0, 'T17 MANUELL: Auto laedt nicht -> kein Limit');
+run($ctl, $sim, snapW(50, 900, 1002), $set, $st, $live);
+check($sim->r['mod'] === 0, 'T17 900 W unter Start 1000 W -> keine Ladung');
+$r = run($ctl, $sim, snapW(50, 1500, 1005), $set, $st, $live);
+check($sim->r['mod'] === 2 && near($sim->r['out'], 1.95), 'T17 Ladung erkannt -> 400 W (' . $sim->r['out'] . ' %)');
+check(!empty($r['state']['WbDis']['chg']) && strpos($r['requests']['WbDis']->reason ?? '', 'Auto laedt') !== false, 'T17 Zustand chg und Begruendung "Auto laedt"');
+run($ctl, $sim, snapW(50, 0, 1010), $set, $st, $live);
+check($sim->r['mod'] === 2, 'T17 Pause: Limit bleibt waehrend der Verzoegerung');
+run($ctl, $sim, snapW(50, null, 1309), $set, $st, $live);
+check($sim->r['mod'] === 2, 'T17 299 s unter Schwelle (Wert fehlt): Limit bleibt');
+$r = run($ctl, $sim, snapW(50, 0, 1310), $set, $st, $live);
+check($sim->r['mod'] === 0 && empty($r['state']['WbDis']['chg']), 'T17 300 s unter Schwelle: Ladung beendet, Freigabe');
+run($ctl, $sim, snapW(50, 2000, 1400), $set, $st, $live);
+run($ctl, $sim, snapW(50, 0, 1500), $set, $st, $live);
+run($ctl, $sim, snapW(50, 1200, 1600), $set, $st, $live);
+run($ctl, $sim, snapW(50, 0, 1899), $set, $st, $live);
+check($sim->r['mod'] === 2, 'T17 kurzer Wiederanstieg setzt die Verzoegerung zurueck');
+
+// OFF: Ladeerkennung laeuft weiter, aber kein Limit
+$st = [];
+$sim = new Gen24Sim();
+$r = run($ctl, $sim, snapW(50, 5000, 1000), settingsOf(), $st, $live);
+check($sim->r['mod'] === 0 && !empty($r['state']['WbDis']['chg']), 'T17 OFF: Ladung erkannt, aber kein Limit');
+
+// AUTO mit Standard-Stufen ("unter SOC")
+$set = settingsOf(['WbDis_Mode' => 1]);
+$sim = new Gen24Sim();
+$st = [];
+run($ctl, $sim, snapW(96, 5000, 1000), $set, $st, $live);
+check($sim->r['mod'] === 0, 'T17 AUTO SOC 96: keine Stufe erreicht');
+run($ctl, $sim, snapW(90, 5000, 1005), $set, $st, $live);
+check($sim->r['mod'] === 2 && near($sim->r['out'], 7.32), 'T17 AUTO SOC 90: Stufe 1 1500 W (' . $sim->r['out'] . ' %)');
+run($ctl, $sim, snapW(80, 5000, 1010), $set, $st, $live);
+check(near($sim->r['out'], 0.49), 'T17 AUTO SOC 80: Stufe 2 100 W');
+run($ctl, $sim, snapW(80, 0, 1015), $set, $st, $live);
+check(near($sim->r['out'], 0.49), 'T17 AUTO: Stufe bleibt in der Verzoegerung');
+
+// Zusammenspiel mit LimDis: kleineres Limit gewinnt
+$set = settingsOf(['WbDis_Mode' => 2, 'LimDis_Mode' => 2, 'LimDis_Manual_W' => 200]);
+$sim = new Gen24Sim();
+$st = [];
+run($ctl, $sim, snapW(50, 5000, 1000), $set, $st, $live);
+check(near($sim->r['out'], 0.98), 'T17 LimDis 200 W und WbDis 400 W -> 200 W');
+$set['LimDis_Manual_W'] = 3000;
+run($ctl, $sim, snapW(50, 5000, 1005), $set, $st, $live);
+check(near($sim->r['out'], 1.95), 'T17 LimDis 3000 W und WbDis 400 W -> 400 W');
+
+// DYNAMISCH: Haus ohne Wallbox = Bezug - Einspeisung - Batterie(+ = Laden) - Wallbox
+$set = settingsOf(['WbDis_Mode' => 3]);
+$sim = new Gen24Sim();
+$st = [];
+$r = run($ctl, $sim, snapW(50, 11000, 2000, 10000, 0, -2000), $set, $st, $live);
+check($sim->r['mod'] === 2 && near($sim->r['out'], 4.88), 'T17 DYN: 10000 + 2000 - 11000 = 1000 W (' . $sim->r['out'] . ' %)');
+check(strpos($r['requests']['WbDis']->reason, 'dynamisch max 1000 W') !== false, 'T17 DYN Begruendung');
+run($ctl, $sim, snapW(50, 11000, 2005, 10150, 0, -2000), $set, $st, $live);
+check(near($sim->r['out'], 4.88), 'T17 DYN: +150 W (gerundet 1200) unter Totband 300 W -> bleibt 1000 W');
+run($ctl, $sim, snapW(50, 11000, 2010, 10400, 0, -2000), $set, $st, $live);
+check(near($sim->r['out'], 6.84), 'T17 DYN: +400 W -> sofort 1400 W');
+run($ctl, $sim, snapW(50, 11000, 2020, 9900, 0, -2000), $set, $st, $live);
+check(near($sim->r['out'], 6.84), 'T17 DYN: -500 W, Absenkung erst nach 30 s');
+run($ctl, $sim, snapW(50, 11000, 2040, 9900, 0, -2000), $set, $st, $live);
+check(near($sim->r['out'], 4.39), 'T17 DYN: nach 30 s auf 900 W');
+run($ctl, $sim, snapW(50, 11000, 2045, 9000, 2000, 0), $set, $st, $live);
+check(near($sim->r['out'], 4.39), 'T17 DYN: negativer Bedarf (PV-Ueberschuss) -> 0, aber Haltezeit');
+run($ctl, $sim, snapW(50, 11000, 2075, 9000, 2000, 0), $set, $st, $live);
+check($sim->r['mod'] === 2 && near($sim->r['out'], 0.0), 'T17 DYN: PV-Ueberschuss -> Entladung gesperrt (0 W)');
+$s = snapW(50, 11000, 2080, 10000, 0, -2000);
+$s->gridAgeSec = 60.0;
+$r = run($ctl, $sim, $s, $set, $st, $live);
+check(near($sim->r['out'], 1.95) && strpos($r['requests']['WbDis']->reason, 'Ersatzwert') !== false, 'T17 DYN: Netzdaten veraltet -> Ersatzwert Manual_W 400 W');
+$s = snapW(50, 11000, 2085, 10000, 0, null);
+run($ctl, $sim, $s, $set, $st, $live);
+check(near($sim->r['out'], 1.95), 'T17 DYN: Batterieleistung fehlt -> Ersatzwert');
+$set['WbDis_Manual_W'] = -1;
+run($ctl, $sim, snapW(50, 11000, 2090, null, null, null), $set, $st, $live);
+check($sim->r['mod'] === 0, 'T17 DYN: ohne Netzdaten und Ersatzwert -1 -> kein Limit');
+
 // ---------- T14: Zufallstests (Fuzz) ----------
 mt_srand(20261121);
 $vals = [-1, 0, 100, 500, 1000, 2000, 3000, 5000, 9500, 12000];
 $sim = new Gen24Sim();
 $st = [];
-$funcs = ['MinChg', 'LimChg', 'LimDis', 'MinDis'];
+$funcs = ['MinChg', 'LimChg', 'LimDis', 'MinDis', 'WbDis'];
+$wbVals = [null, 0.0, 800.0, 1500.0, 11000.0];
 $iterations = 30000;
 $exceptions = 0;
 $invalid = 0;
@@ -326,12 +430,23 @@ for ($n = 0; $n < $iterations; $n++) {
     }
     $set['MinChg_Manual_TargetSOC'] = mt_rand(0, 100);
     $set['MinDis_Manual_FloorSOC'] = mt_rand(0, 100);
+    $set['WbDis_Mode'] = mt_rand(0, 3);
+    $set['WbDis_StopDelaySec'] = mt_rand(0, 1) ? 0 : 300;
     $soc = mt_rand(0, 1000) / 10;
+    $fs = snap($soc);
+    $fs->now = 1000000 + $n * 5;
+    $fs->wallboxW = $wbVals[mt_rand(0, count($wbVals) - 1)];
+    if (mt_rand(0, 3) > 0) {
+        $fs->gridImportW = (float)mt_rand(0, 15000);
+        $fs->gridExportW = (float)mt_rand(0, 12000);
+        $fs->batteryW = (float)mt_rand(-9500, 9500);
+        $fs->gridAgeSec = (float)mt_rand(0, 30);
+    }
     $ownIn = (bool)mt_rand(0, 1);
     $ownOut = (bool)mt_rand(0, 1);
     $props = ['ownIn' => $ownIn, 'ownOut' => $ownOut, 'forceAll' => mt_rand(0, 9) === 0, 'reserveSOC' => mt_rand(0, 1) ? 25.0 : null];
     try {
-        $r = $ctl->step(snap($soc), $set, $st, regsOf($sim), $props);
+        $r = $ctl->step($fs, $set, $st, regsOf($sim), $props);
         $st = $r['state'];
         $sim->apply($r['writes']);
     } catch (Exception $e) {

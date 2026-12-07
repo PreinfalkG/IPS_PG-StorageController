@@ -79,6 +79,7 @@ class IPSModule
     // Wie IPS: Name nur beim Anlegen setzen, bei bestehender Variable bleibt er
     public function RegisterVariableInteger($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, 0); }
     public function RegisterVariableFloat($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, 0.0); }
+    public function RegisterVariableBoolean($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, false); }
     private function regVar($i, $n, $d)
     {
         global $W;
@@ -152,7 +153,10 @@ function newModule(array $over = []): StorageController
 resetWorld();
 $m = newModule();
 check(array_key_exists('LimChg_Mode', $m->vars) && array_key_exists('MinDis_Manual_FloorSOC', $m->vars) && $m->vars['Reserve_SOC'] === 25, 'a) Settings-Variablen aus dem Schema angelegt, Reserve_SOC = 25');
-check(count($m->vars) === 45, 'a) Variablenanzahl ' . count($m->vars));
+check(count($m->vars) === 56, 'a) Variablenanzahl ' . count($m->vars));
+check(array_key_exists('WbDis_StartW', $m->vars) && $m->vars['WbDis_StopDelaySec'] === 300 && $m->vars['Wallbox_Charging'] === false,
+    'a) WbDis-Settings und Wallbox_Charging angelegt');
+check(isset($W['profiles']['STORC.ModeWb'], $W['profiles']['STORC.Seconds']), 'a) Profile STORC.ModeWb und STORC.Seconds angelegt');
 
 // ---- b) Beobachten: nichts schreiben ----
 $m->SetValue('LimChg_Mode', 2);
@@ -420,6 +424,36 @@ $e = $m->ReadAttributeInteger('LastFull');
 $m->WriteAttributeInteger('LastFull', time() - 400);
 $m->Cycle();
 check($has($m, '/^Heartbeat: alle Register neu geschrieben .*Watchdog laeuft wieder 900 s$/'), 'u) Heartbeat mit Watchdog-Hinweis');
+
+// ---- v) Wallbox Discharge Limit ----
+resetWorld();
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true, 'DebugLevel' => 3]);
+$m->SetValue('WbDis_Mode', 2);
+$m->Cycle();
+check(strpos($m->vars['Warnings'], 'keine Wallbox-Leistung zugeordnet') !== false, 'v) Warnung ohne Wallbox-Variable');
+check($W['sim']->r['mod'] === 0, 'v) ohne Wallbox-Leistung kein Limit');
+resetWorld();
+wvar(120, 0.0);
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true, 'DebugLevel' => 3, 'WallboxPowerVar' => 120]);
+$m->SetValue('WbDis_Mode', 2);
+$m->Cycle();
+check($W['sim']->r['mod'] === 0 && $m->vars['Wallbox_Charging'] === false && strpos($m->vars['Warnings'], 'Wallbox') === false, 'v) Wallbox 0 W: kein Limit, keine Warnung');
+check($has($m, '/^Input: .*\| Wallbox 0 W/'), 'v) Debug-Input zeigt Wallbox');
+wvar(120, 7000.0);
+$m->debug = [];
+$m->Cycle();
+check($m->vars['Wallbox_Charging'] === true && $has($m, '/^Wallbox: Ladung erkannt \(7000 W\)$/'), 'v) Ladung erkannt, Status und Debug');
+check($W['sim']->r['mod'] === 2 && abs($W['sim']->r['out'] - 1.95) < 0.01, 'v) Live: OutWRte 400 W = 1,95 % (' . $W['sim']->r['out'] . ')');
+check(strpos($m->vars['Decision_Reason'], 'Auto laedt') !== false, 'v) Decision_Reason nennt die Ladung');
+wvar(120, 7000.0, time() - 120);   // veraltet -> zaehlt als keine Leistung
+$m->Cycle();
+check(strpos($m->vars['Warnings'], 'Wallbox-Leistung veraltet') !== false && $m->vars['Wallbox_Charging'] === true, 'v) veraltet: Warnung, Ladung bleibt in der Verzoegerung');
+$fsW = json_decode($m->ReadAttributeString('FuncState'), true);
+$fsW['WbDis']['below'] = time() - 400;
+$m->WriteAttributeString('FuncState', json_encode($fsW));
+$m->debug = [];
+$m->Cycle();
+check($m->vars['Wallbox_Charging'] === false && $has($m, '/^Wallbox: Ladung beendet$/'), 'v) nach Verzoegerung: Ladung beendet');
 
 echo "\n$count Pruefungen, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);

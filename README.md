@@ -10,7 +10,7 @@ Standard nach der Installation ist **Beobachten**: ohne Haken bei `OwnInSide` un
 |---|---|
 | `libs/Snapshot.php` | normalisierte Eingaenge (SOC, WChaMax, Batterieleistung, Netz, PV) mit Frische-Pruefung |
 | `libs/Request.php` | Forderung einer Funktion (Obergrenze/Mindestwert je Richtung, Stufe) |
-| `libs/Functions/*.php` | die vier Funktionen: `MinBatteryCharge`, `LimitBatteryCharge`, `LimitBatteryDischarge`, `MinBatteryDischarge` |
+| `libs/Functions/*.php` | die Funktionen: `MinBatteryCharge`, `LimitBatteryCharge`, `LimitBatteryDischarge`, `MinBatteryDischarge`, `WallboxDischargeLimit` |
 | `libs/Registry.php` | Funktionsliste und Settings-Schema (daraus legt das Modul die Variablen an) |
 | `libs/Arbiter.php` | loest Forderungen zu einem Zielzustand auf (Konfliktregeln F1/F2, Fenster-Pruefung) |
 | `libs/Actuator.php` | plant die Modbus-Writes (Reihenfolge, Bit-Merge, Eigentum, Watchdog, Reserve, Reserve) |
@@ -43,6 +43,7 @@ Arbiter, Actuator und Controller bleiben unveraendert, spaetere Stufen (z. B. `S
    | RvrtTms | 19254 | 124 Storage, 40369 |
    | Lebenszeichen 124 | 41356 | 124 Storage, VA_LastUpdate |
    | Lebenszeichen 160 | 45508 | 160 MPPT, VA_LastUpdate |
+   | Wallbox-Leistung | 29002 | PowerMeter #08 F80 (MEC), Leistung Gesamt |
 
 3. Beobachten: Variablen `State`, `Decision_Reason`, `Warnings`, `WouldWrite` pruefen. Alle `*_Mode` stehen zu Beginn auf 0 (OFF).
    Erwartung beim ersten Beobachten: `WouldWrite` zeigt nur `mod=0` (StorCtl_Mod steht derzeit auf 1 ohne Wirkung).
@@ -65,7 +66,7 @@ Arbiter, Actuator und Controller bleiben unveraendert, spaetere Stufen (z. B. `S
     php tests/run.php          # Kern: Funktionen, Arbiter, Actuator, Fuzz
     php tests/ModuleTest.php   # Modul gegen einen IPS-Mock und den GEN24-Simulator
 
-Kern-Tests: 76 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
+Kern-Tests: 106 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
 Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
 
 ## Annahmen und offene Punkte
@@ -84,7 +85,13 @@ Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
   State, Warn, Release), 2 zusaetzlich eine Cycle-Zeile pro Zyklus mit Restzeit bis zum Heartbeat, 3 zusaetzlich Input, Regs,
   Func (Forderung je Funktion) und Plan. Fehler (fehlgeschlagener Write, Schreibsperre, Ausnahme) stehen unabhaengig davon
   im Meldungsfenster (KL_ERROR). Warnung, wenn bei eigener Seite und Mod != 0 laenger als 2/3 der Watchdog-Zeit kein Write kam.
-- Modul-Test (62 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
+- Modul-Test (73 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
 - Readback: nach einem Write wartet das Modul 6 s, wiederholt bis zu 3-mal und sperrt dann das Schreiben (Button "Fehler zuruecksetzen").
-- Nicht enthalten: Spitzenkappung, Wallbox, Forecast (kommen als zusaetzliche Funktionen).
+- Wallbox Discharge Limit (`WbDis`, 07.12.2026): begrenzt die Batterie-Entladung nur, solange das Auto laedt
+  (Start ab `WbDis_StartW` 1000 W, Ende nach `WbDis_StopDelaySec` 300 s darunter; fehlende oder veraltete Wallbox-Leistung
+  zaehlt als "darunter"). Modes: 0 OFF, 1 AUTO (Stufen "unter SOC" wie LimDis), 2 MANUELL, 3 DYNAMISCH
+  (Limit = Hausverbrauch ohne Wallbox abzueglich PV = Bezug - Einspeisung - Batterie - Wallbox, mind. 0, 100-W-Raster,
+  Totband 300 W, Absenkung erst nach 30 s; ohne frische Netzdaten gilt `WbDis_Manual_W`). Status `Wallbox_Charging`,
+  Warnung bei aktivem Mode ohne gueltige Wallbox-Leistung (`WallboxMaxAgeSec`, 30 s). Mit LimDis gilt das kleinere Limit.
+- Nicht enthalten: Spitzenkappung, Forecast (kommen als zusaetzliche Funktionen), Reporting (eigenes Modul `EnergyReport`).
 - Beide Richtungen 0 W: Entladung auf `fallbackW` (50 W), laut Community lehnt der GEN24 beides auf 0 ab. Am Geraet zu verifizieren.

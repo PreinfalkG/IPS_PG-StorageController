@@ -25,6 +25,10 @@
             {"type": "SelectVariable", "width": "750px","name": "TriggerVar", "caption": "Trigger fuer den Zyklus (LastUpdate, leer = Netzbezug bzw. SOC)"},
             {"type": "SelectVariable", "width": "750px","name": "PvTotalVar", "caption": "PV gesamt (PV Gesamt : AC Power, W, nur Anzeige)"}
         ]},
+        {"type": "ExpansionPanel", "caption": "Eingang Wallbox (fuer Wallbox Discharge Limit)", "items": [
+            {"type": "SelectVariable", "width": "750px","name": "WallboxPowerVar", "caption": "Wallbox-Leistung (PowerMeter #08 F80, Leistung Gesamt, W)"},
+            {"type": "NumberSpinner", "name": "WallboxMaxAgeSec", "caption": "Max. Alter Wallbox-Leistung (s), aelter zaehlt als keine Ladung", "minimum": 5, "suffix": " s"}
+        ]},
         {"type": "ExpansionPanel", "caption": "Modbus-Register (124 Storage)", "items": [
             {"type": "SelectVariable", "width": "750px","name": "RegMod", "caption": "StorCtl_Mod (40359)"},
             {"type": "SelectVariable", "width": "750px","name": "RegIn", "caption": "InWRte (40367, Prozent)"},

@@ -42,7 +42,7 @@ class StorcLimitBatteryDischarge extends StorcFunctionBase
             if ($w < 0) {
                 return null;
             }
-            return new StorcRequest(StorcRequest::CAP_DISCHARGE, $w, $this->id(), 'LimDis manuell ' . self::fmt($w) . ' W');
+            return new StorcRequest(StorcRequest::CAP_DISCHARGE, $w, $this->id(), $this->id() . ' manuell ' . self::fmt($w) . ' W');
         }
         // SOC-Bereiche abwaerts: es gilt die erreichte Stufe mit der niedrigsten Schwelle (unter SOC, SOC < Schwelle), F3 geaendert 05.12.2026
         $best = null;   // [Schwelle, Watt, Stufe]
@@ -63,6 +63,6 @@ class StorcLimitBatteryDischarge extends StorcFunctionBase
         if ($best === null) {
             return null;
         }
-        return new StorcRequest(StorcRequest::CAP_DISCHARGE, $best[1], $this->id(), 'LimDis Stufe ' . $best[2] . ' (unter ' . self::fmt($best[0]) . ' %) max ' . self::fmt($best[1]) . ' W');
+        return new StorcRequest(StorcRequest::CAP_DISCHARGE, $best[1], $this->id(), $this->id() . ' Stufe ' . $best[2] . ' (unter ' . self::fmt($best[0]) . ' %) max ' . self::fmt($best[1]) . ' W');
     }
 }
