@@ -8,6 +8,7 @@ require_once __DIR__ . '/Functions/LimitBatteryCharge.php';
 require_once __DIR__ . '/Functions/LimitBatteryDischarge.php';
 require_once __DIR__ . '/Functions/MinBatteryDischarge.php';
 require_once __DIR__ . '/Functions/WallboxDischargeLimit.php';
+require_once __DIR__ . '/Functions/PeakShaving.php';
 
 /** Liste der Funktionen. Neue Funktionen (Spitzenkappung, Wallbox, Forecast) werden hier ergänzt. */
 class StorcRegistry
@@ -21,6 +22,7 @@ class StorcRegistry
             new StorcLimitBatteryDischarge($steps),
             new StorcMinBatteryDischarge($steps),
             new StorcWallboxDischargeLimit($steps),   // am Ende, damit bestehende Variablen ihre Position behalten
+            new StorcPeakShaving($steps),
         ];
     }
 

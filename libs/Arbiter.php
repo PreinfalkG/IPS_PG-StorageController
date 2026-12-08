@@ -20,8 +20,10 @@ require_once __DIR__ . '/Target.php';
  *  - Einspeisedeckel (optional, maxExportW): Min Discharge wird so gekürzt, dass die Einspeisung am Zählpunkt
  *    unter maxExportW minus Marge bleibt. Fehlen frische Netzdaten, wird Min Discharge ignoriert.
  *
- * Priorität/Stufen: Die Rangfolge steckt in StorcRequest::$stage. Spätere Stufen (z. B. STAGE_OVERRIDE
- * für die Spitzenkappung) werden hier vor den Obergrenzen ausgewertet, ohne bestehende Funktionen zu ändern.
+ *  - STAGE_OVERRIDE (Spitzenkappung, 08.12.2026): CAP_DISCHARGE mit dieser Stufe hebt die Entlade-Obergrenze an:
+ *    effektiv = max(min(alle Obergrenzen), Override). Ohne Obergrenze bleibt die Entladung frei.
+ *  - CAP_GRID_CHARGE: Obergrenze nur fuer Min Charge (Netzladung), Warnung beim Kuerzen.
+ *    Notstrom-Reserve (MinRsvPct) und Einspeisedeckel bleiben davon unberuehrt.
  */
 class StorcArbiter
 {
@@ -38,10 +40,28 @@ class StorcArbiter
         $maxD = (float)$cfg['maxDischargeW'];
         $fallback = (float)$cfg['fallbackW'];
 
-        $capC = $capD = $minC = $minD = null;
-        $whyCapC = $whyCapD = $whyMinC = $whyMinD = '';
+        $capC = $capD = $minC = $minD = $ovD = $capGC = null;
+        $whyCapC = $whyCapD = $whyMinC = $whyMinD = $whyOvD = $whyCapGC = '';
         foreach ($requests as $r) {
+            if ($r->kind === StorcRequest::CAP_DISCHARGE && $r->stage === StorcRequest::STAGE_OVERRIDE) {
+                if ($r->watts > $maxD) {
+                    $t->warnings[] = 'Spitzenkappung: Batterie muesste ' . round($r->watts) . ' W liefern, moeglich sind ' . round($maxD) . ' W';
+                }
+                $w = min($r->watts, $maxD);
+                if ($ovD === null || $w > $ovD) {
+                    $ovD = $w;
+                    $whyOvD = $r->reason;
+                }
+                continue;
+            }
             switch ($r->kind) {
+                case StorcRequest::CAP_GRID_CHARGE:
+                    $w = max(0.0, $r->watts);
+                    if ($capGC === null || $w < $capGC) {
+                        $capGC = $w;
+                        $whyCapGC = $r->reason;
+                    }
+                    break;
                 case StorcRequest::CAP_CHARGE:
                     $w = min($r->watts, $maxC);
                     if ($capC === null || $w < $capC) {
@@ -92,6 +112,18 @@ class StorcArbiter
                     $minD = $cap;
                 }
             }
+        }
+
+        // STAGE_OVERRIDE (Spitzenkappung): effektive Entlade-Obergrenze = max(min(alle Obergrenzen), Override).
+        // Ohne Obergrenze ist die Entladung ohnehin frei, dann ist nichts zu tun.
+        if ($ovD !== null && $capD !== null && $ovD > $capD) {
+            $whyCapD = $whyOvD . ' (Limit ' . round($capD) . ' W angehoben)';
+            $capD = $ovD;
+        }
+        // Netzladung (erzwungenes Laden) hoechstens bis zur Grenze der Spitzenkappung
+        if ($minC !== null && $capGC !== null && $minC > $capGC) {
+            $t->warnings[] = 'MinChg ' . round($minC) . ' W auf ' . round($capGC) . ' W gekuerzt (' . $whyCapGC . ')';
+            $minC = $capGC;
         }
 
         // F1: Obergrenze gewinnt gegen Mindestwert derselben Richtung

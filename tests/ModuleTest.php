@@ -153,7 +153,9 @@ function newModule(array $over = []): StorageController
 resetWorld();
 $m = newModule();
 check(array_key_exists('LimChg_Mode', $m->vars) && array_key_exists('MinDis_Manual_FloorSOC', $m->vars) && $m->vars['Reserve_SOC'] === 25, 'a) Settings-Variablen aus dem Schema angelegt, Reserve_SOC = 25');
-check(count($m->vars) === 56, 'a) Variablenanzahl ' . count($m->vars));
+check(count($m->vars) === 68, 'a) Variablenanzahl ' . count($m->vars));
+check($m->vars['Peak_TargetW'] === 5000.0 && $m->vars['Peak_Mode'] === 0 && $m->vars['Peak_Active'] === false, 'a) Peak-Settings und Status angelegt');
+check(isset($W['profiles']['STORC.WattGrid'], $W['profiles']['STORC.OnOff'], $W['profiles']['STORC.PeakWb']), 'a) Profile WattGrid, OnOff, PeakWb angelegt');
 check(array_key_exists('WbDis_StartW', $m->vars) && $m->vars['WbDis_StopDelaySec'] === 300 && $m->vars['Wallbox_Charging'] === false,
     'a) WbDis-Settings und Wallbox_Charging angelegt');
 check(isset($W['profiles']['STORC.ModeWb'], $W['profiles']['STORC.Seconds']), 'a) Profile STORC.ModeWb und STORC.Seconds angelegt');
@@ -454,6 +456,24 @@ $m->WriteAttributeString('FuncState', json_encode($fsW));
 $m->debug = [];
 $m->Cycle();
 check($m->vars['Wallbox_Charging'] === false && $has($m, '/^Wallbox: Ladung beendet$/'), 'v) nach Verzoegerung: Ladung beendet');
+
+// ---- w) Spitzenkappung MANUELL mit Reserve ----
+resetWorld();
+wvar(100, 35.0);       // SOC unter Peak-Reserve
+wvar(103, 8000.0);     // Bezug 8000 W, Batterie 0
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true, 'DebugLevel' => 3]);
+$m->SetValue('Peak_ReserveSOC', 40);
+$m->SetValue('Peak_Mode', 2);
+$m->debug = [];
+$m->Cycle();
+check($W['sim']->r['mod'] === 2 && abs($W['sim']->r['out'] - 16.11) < 0.01, 'w) Reserve + Ziel 5000: Batterie 3300 W = 16,11 % (' . $W['sim']->r['out'] . ')');
+check($m->vars['Peak_Active'] === true && $m->vars['Peak_OverrideW'] === 3300.0 && $m->vars['Peak_AllowedW'] === 4700.0, 'w) Status aktiv, Override 3300, erlaubt 4700');
+check($has($m, '/^Peak: aktiv: Batterie mind\. 3300 W, Reserve halten/'), 'w) Debug-Ereignis Peak aktiv');
+check($has($m, '/^Func: .*Peak: CAP_DISCHARGE 0 W .*Peak: OVERRIDE_DISCHARGE 3300 W .*Peak: CAP_GRID_CHARGE/'), 'w) Func-Zeile zeigt alle Peak-Forderungen');
+check(strpos($m->vars['Decision_Reason'], 'Peak manuell Ziel 5000 W') !== false, 'w) Decision_Reason (' . $m->vars['Decision_Reason'] . ')');
+wvar(107, 0);   // Source 0
+$m->Cycle();
+check(strpos($m->vars['Warnings'], 'Spitzenkappung: Netzdaten fehlen') !== false, 'w) Warnung ohne Netzdaten');
 
 echo "\n$count Pruefungen, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);

@@ -33,6 +33,17 @@ abstract class StorcFunctionBase
     abstract public function evaluate(StorcSnapshot $s, array $settings, array &$state, float $hyst): ?StorcRequest;
 
     /**
+     * Alle Forderungen dieses Zyklus. Standard: die eine Forderung aus evaluate().
+     * Funktionen mit mehreren Forderungen (Spitzenkappung) ueberschreiben diese Methode.
+     * @return StorcRequest[]
+     */
+    public function evaluateAll(StorcSnapshot $s, array $settings, array &$state, float $hyst): array
+    {
+        $r = $this->evaluate($s, $settings, $state, $hyst);
+        return $r === null ? [] : [$r];
+    }
+
+    /**
      * Variablen-Definitionen: [ident, name, type(int|float), default, fruehere Namen (optional, Liste)].
      * Die frueheren Namen erlauben dem Modul, bestehende Variablen umzubenennen, solange der Nutzer sie nicht selbst umbenannt hat.
      */

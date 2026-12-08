@@ -97,6 +97,11 @@ class StorageController extends IPSModule
         $this->RegisterVariableInteger('Write_OK_Cnt', 'Write OK Cnt', '', 580);
         $this->RegisterVariableInteger('Write_Err_Cnt', 'Write Err Cnt', '', 590);
         $this->RegisterVariableBoolean('Wallbox_Charging', 'Wallbox Charging', '', 600);
+        $this->RegisterVariableBoolean('Peak_Active', 'Peak Shaving Active', '', 610);
+        $this->RegisterVariableFloat('Peak_AllowedW', 'Peak Shaving Allowed Grid W', 'STORC.WattGrid', 620);
+        $this->RegisterVariableFloat('Peak_OverrideW', 'Peak Shaving Battery Override W', 'STORC.WattGrid', 630);
+        $this->RegisterVariableFloat('Peak_QuarterAvgW', 'Peak Shaving Quarter Avg W', 'STORC.WattGrid', 640);
+        $this->RegisterVariableFloat('Peak_MonthMaxW', 'Peak Shaving Month Max W', 'STORC.WattGrid', 650);
 
         // Ereignisgesteuert: Trigger-Variable (MASTER Grid Smart Meter LastUpdate, 5 s), sonst Netzbezug, sonst SOC
         foreach ($this->GetMessageList() as $senderId => $messages) {
@@ -211,6 +216,7 @@ class StorageController extends IPSModule
             $this->dbg(1, 'Wallbox', $wbChg ? 'Ladung erkannt (' . round((float)$snap->wallboxW) . ' W)' : 'Ladung beendet');
             $this->SetValue('Wallbox_Charging', $wbChg);
         }
+        $this->updatePeakStatus($res['state']['Peak'] ?? []);
 
         // Level 3: Eingaenge, gelesene Register, Forderung je Funktion
         if ($this->debugLevel() >= 3) {
@@ -301,6 +307,9 @@ class StorageController extends IPSModule
         if ($wbWarn !== '') {
             $warnings[] = $wbWarn;
         }
+        if ((int)$this->GetValue('Peak_Mode') !== 0 && !$snap->gridFresh()) {
+            $warnings[] = 'Spitzenkappung: Netzdaten fehlen oder veraltet, nur die Spitzen-Reserve wirkt';
+        }
         // Watchdog: eigene Seite aktiv (Mod != 0), aber lange kein Write mehr -> der GEN24 setzt bald zurueck
         $rvrt = (int)$this->ReadPropertyInteger('RvrtSec');
         $lastWrite = (int)$this->GetValue('Last_Write');
@@ -378,8 +387,14 @@ class StorageController extends IPSModule
             return;
         }
         $parts = [];
-        foreach ($res['requests'] as $id => $req) {
-            $parts[] = $id . ': ' . ($req === null ? '-' : $req->kind . ' ' . round($req->watts) . ' W (' . $req->reason . ')');
+        foreach ($res['requestsAll'] ?? [] as $id => $reqs) {
+            if ($reqs === []) {
+                $parts[] = $id . ': -';
+            }
+            foreach ($reqs as $req) {
+                $kind = $req->stage === StorcRequest::STAGE_OVERRIDE ? 'OVERRIDE_DISCHARGE' : $req->kind;
+                $parts[] = $id . ': ' . $kind . ' ' . round($req->watts) . ' W (' . $req->reason . ')';
+            }
         }
         $this->dbg(3, 'Func', implode(' | ', $parts));
     }
@@ -452,6 +467,27 @@ class StorageController extends IPSModule
             $s->wallboxW = $this->val('WallboxPowerVar');
         }
         return $s;
+    }
+
+    /** Status der Spitzenkappung aus dem Funktions-State; Level 1 meldet Beginn und Ende des Kappens. */
+    private function updatePeakStatus(array $p): void
+    {
+        $info = $p['info'] ?? [];
+        $ov = (float)($info['ov'] ?? 0.0);
+        $active = $ov > 0 || !empty($info['hold']);
+        if ($active !== (bool)$this->GetValue('Peak_Active')) {
+            $this->dbg(1, 'Peak', $active
+                ? sprintf('aktiv: Batterie mind. %d W, Reserve %s, erlaubt %s W, Bedarf %s W', $ov, empty($info['hold']) ? 'aus' : 'halten',
+                    $info['allowed'] === null ? '-' : round($info['allowed']), $info['need'] === null ? '-' : round($info['need']))
+                : 'inaktiv');
+            $this->SetValue('Peak_Active', $active);
+        }
+        $this->setIfChanged('Peak_AllowedW', ($info['allowed'] ?? null) === null ? 0.0 : (float)round($info['allowed']));
+        $this->setIfChanged('Peak_OverrideW', $ov);
+        $avg = StorcPeakShaving::quarterAvg($p);
+        $this->setIfChanged('Peak_QuarterAvgW', $avg === null ? 0.0 : (float)round($avg));
+        $max = ($p['mKey'] ?? null) === date('Y-m') ? ($p['max']['w'] ?? null) : null;
+        $this->setIfChanged('Peak_MonthMaxW', $max === null ? 0.0 : (float)round($max));
     }
 
     /** Warnung, wenn Wallbox Discharge Limit aktiv ist, die Wallbox-Leistung aber fehlt oder veraltet ist. */
@@ -675,6 +711,11 @@ class StorageController extends IPSModule
         if ($ident === 'WbDis_Mode') {
             return 'STORC.ModeWb';
         }
+        $peak = ['Peak_TargetW' => 'STORC.WattGrid', 'Peak_DynTarget' => 'STORC.OnOff', 'Peak_WallboxMode' => 'STORC.PeakWb',
+            'Peak_ReserveSOC' => 'STORC.Percent'];
+        if (isset($peak[$ident])) {
+            return $peak[$ident];
+        }
         if (substr($ident, -5) === '_Mode') {
             return 'STORC.Mode';
         }
@@ -716,6 +757,24 @@ class StorageController extends IPSModule
             IPS_CreateVariableProfile('STORC.Seconds', 1);
             IPS_SetVariableProfileText('STORC.Seconds', '', ' s');
             IPS_SetVariableProfileValues('STORC.Seconds', 0, 1800, 30);
+        }
+        if (!IPS_VariableProfileExists('STORC.WattGrid')) {   // Netzbezug bis Hausanschluss 3 x 25 A
+            IPS_CreateVariableProfile('STORC.WattGrid', 2);
+            IPS_SetVariableProfileText('STORC.WattGrid', '', ' W');
+            IPS_SetVariableProfileDigits('STORC.WattGrid', 0);
+            IPS_SetVariableProfileValues('STORC.WattGrid', 0, 17000, 100);
+        }
+        if (!IPS_VariableProfileExists('STORC.OnOff')) {
+            IPS_CreateVariableProfile('STORC.OnOff', 1);
+            IPS_SetVariableProfileValues('STORC.OnOff', 0, 1, 1);
+            IPS_SetVariableProfileAssociation('STORC.OnOff', 0, 'Aus', '', -1);
+            IPS_SetVariableProfileAssociation('STORC.OnOff', 1, 'Ein', '', -1);
+        }
+        if (!IPS_VariableProfileExists('STORC.PeakWb')) {
+            IPS_CreateVariableProfile('STORC.PeakWb', 1);
+            IPS_SetVariableProfileValues('STORC.PeakWb', 0, 1, 1);
+            IPS_SetVariableProfileAssociation('STORC.PeakWb', 0, 'Wallbox ausnehmen', '', -1);
+            IPS_SetVariableProfileAssociation('STORC.PeakWb', 1, 'Batterie deckt', '', -1);
         }
         if (!IPS_VariableProfileExists('STORC.Percent')) {
             IPS_CreateVariableProfile('STORC.Percent', 1);

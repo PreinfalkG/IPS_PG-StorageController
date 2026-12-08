@@ -55,7 +55,8 @@ class StorcController
     {
         $p = array_merge(self::defaultProps(), $props);
         $own = $p['ownIn'] || $p['ownOut'];
-        $byFunc = [];   // Forderung je Funktion (null = keine), fuer Debug-Ausgaben
+        $byFunc = [];   // erste Forderung je Funktion (null = keine), fuer Debug-Ausgaben
+        $allByFunc = [];   // alle Forderungen je Funktion
 
         if (!$s->socValid((float)$p['socMaxAgeSec'])) {
             $target = StorcTarget::release('SOC ungueltig oder veraltet -> Freigabe');
@@ -64,10 +65,11 @@ class StorcController
             $requests = [];
             foreach ($this->functions as $f) {
                 $fs = $state[$f->id()] ?? [];
-                $req = $f->evaluate($s, $settings, $fs, (float)$p['hyst']);
+                $reqs = $f->evaluateAll($s, $settings, $fs, (float)$p['hyst']);
                 $state[$f->id()] = $fs;
-                $byFunc[$f->id()] = $req;
-                if ($req !== null) {
+                $byFunc[$f->id()] = $reqs[0] ?? null;
+                $allByFunc[$f->id()] = $reqs;
+                foreach ($reqs as $req) {
                     $requests[] = $req;
                 }
             }
@@ -106,6 +108,7 @@ class StorcController
             'log' => $log,
             'warnings' => array_merge($warn, $plan['warnings']),
             'requests' => $byFunc,
+            'requestsAll' => $allByFunc,
         ];
     }
 }

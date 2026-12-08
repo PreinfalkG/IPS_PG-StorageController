@@ -17,9 +17,9 @@ function check(bool $cond, string $msg): void
         echo "FAIL: $msg\n";
     }
 }
-function near(float $a, float $b, float $eps = 0.006): bool
+function near(?float $a, float $b, float $eps = 0.006): bool
 {
-    return abs($a - $b) <= $eps;
+    return $a !== null && abs($a - $b) <= $eps;
 }
 function snap(float $soc, float $wRef = 20480.0): StorcSnapshot
 {
@@ -406,6 +406,185 @@ $set['WbDis_Manual_W'] = -1;
 run($ctl, $sim, snapW(50, 11000, 2090, null, null, null), $set, $st, $live);
 check($sim->r['mod'] === 0, 'T17 DYN: ohne Netzdaten und Ersatzwert -1 -> kein Limit');
 
+// ---------- T18: Spitzenkappung (Peak) ----------
+function snapP(float $soc, int $now, ?float $imp, ?float $exp, ?float $batt, ?float $wb = null): StorcSnapshot
+{
+    $s = snapW($soc, $wb, $now, $imp, $exp, $batt);
+    return $s;
+}
+function outW(Gen24Sim $sim): ?float
+{
+    return ($sim->r['mod'] & 2) ? $sim->r['out'] / 100 * 20480 : null;
+}
+$schemaP = array_column(StorcRegistry::schema(StorcRegistry::defaultFunctions(3)), null, 0);
+check(isset($schemaP['Peak_Mode'], $schemaP['Peak_TargetW'], $schemaP['Peak_MarginW'], $schemaP['Peak_DynTarget'], $schemaP['Peak_WallboxMode'],
+    $schemaP['Peak_ReserveSOC'], $schemaP['Peak_ReserveW']) && !isset($schemaP['Peak_Manual_W']), 'T18 Schema: 7 Peak-Variablen, keine Stufen');
+check($schemaP['Peak_TargetW'][3] === 5000.0 && $schemaP['Peak_MarginW'][3] === 300.0 && $schemaP['Peak_DynTarget'][3] === 1
+    && $schemaP['Peak_WallboxMode'][3] === 0 && $schemaP['Peak_Mode'][3] === 0, 'T18 Standard: Ziel 5000, Marge 300, dynamisch, Wallbox ausnehmen, OFF');
+
+// Override hebt LimDis an (Ergaenzung A, 08.12.2026)
+$set = settingsOf(['Peak_Mode' => 2, 'LimDis_Mode' => 2, 'LimDis_Manual_W' => 1000]);
+$sim = new Gen24Sim();
+$st = [];
+$r = run($ctl, $sim, snapP(70, 1000, 6000, 0, -1000), $set, $st, $live);   // Haus 7000 W, Batterie darf 1000
+check(near(outW($sim), 2300, 5), 'T18 MANUELL: LimDis 1000 W auf 2300 W angehoben (Bedarf 7000 - erlaubt 4700) (' . outW($sim) . ')');
+check(strpos(implode('; ', $r['target']->reasons), 'Limit 1000 W angehoben') !== false, 'T18 Begruendung nennt das angehobene Limit');
+$set = settingsOf(['Peak_Mode' => 2]);
+$sim = new Gen24Sim();
+$st = [];
+run($ctl, $sim, snapP(70, 1000, 0, 0, -7000), $set, $st, $live);
+check($sim->r['mod'] === 0, 'T18 ohne anderes Limit: Entladung bleibt frei (Mod 0)');
+
+// Spitzen-Reserve (Plan des Nutzers): unter Peak_ReserveSOC Netz bis Ziel, Ueberschuss aus der Batterie
+$set = settingsOf(['Peak_Mode' => 2, 'Peak_ReserveSOC' => 40]);
+$sim = new Gen24Sim();
+$st = [];
+run($ctl, $sim, snapP(35, 1000, 3000, 0, 0), $set, $st, $live);
+check($sim->r['mod'] === 2 && near(outW($sim), 0, 1), 'T18 Reserve: Haus 3000 W unter Ziel -> Batterie haelt (0 W)');
+$r = run($ctl, $sim, snapP(35, 1005, 8000, 0, 0), $set, $st, $live);
+check(near(outW($sim), 3300, 5), 'T18 Reserve: Haus 8000 W -> Batterie 3300 W, Netz 4700 W (' . outW($sim) . ')');
+run($ctl, $sim, snapP(35, 1010, 4700, 0, -3300), $set, $st, $live);
+check(near(outW($sim), 3300, 5), 'T18 Regelkreis stabil (Batterie liefert, Bedarf unveraendert)');
+run($ctl, $sim, snapP(35, 1015, 4700, 0, -2300), $set, $st, $live);   // Bedarf 7000
+check(near(outW($sim), 3300, 5), 'T18 Absenkung erst nach 30 s');
+run($ctl, $sim, snapP(35, 1040, 4700, 0, -2300), $set, $st, $live);
+check(near(outW($sim), 2300, 5), 'T18 nach 30 s auf 2300 W');
+run($ctl, $sim, snapP(35, 1045, 4800, 0, -2300), $set, $st, $live);   // +100 W
+check(near(outW($sim), 2300, 5), 'T18 kleine Erhoehung (100 W) faengt die Marge ab');
+run($ctl, $sim, snapP(35, 1050, 5000, 0, -2300), $set, $st, $live);   // +300 W
+check(near(outW($sim), 2600, 5), 'T18 Erhoehung ab 200 W sofort (' . outW($sim) . ')');
+run($ctl, $sim, snapP(41, 1055, 3000, 0, 0), $set, $st, $live);
+check($sim->r['mod'] === 2, 'T18 SOC 41: Hysterese haelt die Reserve');
+run($ctl, $sim, snapP(41.5, 1060, 3000, 0, 0), $set, $st, $live);
+check($sim->r['mod'] === 0, 'T18 SOC 41,5: Reserve aus, GEN24 normal');
+foreach ([[17000.0, 0.0, 'Ziel 17000 W: Batterie haelt komplett'], [0.0, 8000.0, 'Ziel 0 W: Batterie deckt alles']] as $c) {
+    $sim = new Gen24Sim();
+    $st = [];
+    run($ctl, $sim, snapP(35, 1000, 8000, 0, 0), settingsOf(['Peak_Mode' => 2, 'Peak_ReserveSOC' => 40, 'Peak_TargetW' => $c[0]]), $st, $live);
+    check(near(outW($sim), $c[1], 5), 'T18 ' . $c[2] . ' (' . outW($sim) . ')');
+}
+$sim = new Gen24Sim();
+$st = [];
+run($ctl, $sim, snapP(35, 1000, 3000, 0, 0), settingsOf(['Peak_Mode' => 2, 'Peak_ReserveSOC' => 40, 'Peak_ReserveW' => 150]), $st, $live);
+check(near(outW($sim), 200, 60), 'T18 Peak_ReserveW 150 W (wach halten) (' . outW($sim) . ')');
+$sim = new Gen24Sim();
+$st = [];
+$s = snapP(35, 1000, 8000, 0, 0);
+$s->gridAgeSec = 60.0;
+run($ctl, $sim, $s, settingsOf(['Peak_Mode' => 2, 'Peak_ReserveSOC' => 40]), $st, $live);
+check($sim->r['mod'] === 2 && near(outW($sim), 0, 1), 'T18 Netzdaten veraltet: nur die Reserve wirkt');
+
+// Wallbox: Mode 0 nimmt die Autoladung aus, Mode 1 laesst die Batterie decken
+$set = settingsOf(['Peak_Mode' => 2, 'WbDis_Mode' => 2]);   // WbDis 400 W
+$sim = new Gen24Sim();
+$st = [];
+run($ctl, $sim, snapP(70, 1000, 13600, 0, -400, 11000), $set, $st, $live);   // Haus 3000 + Auto 11000
+check(near(outW($sim), 400, 5), 'T18 Wallbox ausnehmen: Haus 3000 W, Auto aus dem Netz, WbDis 400 W bleibt');
+run($ctl, $sim, snapP(70, 1005, 17600, 0, -400, 11000), $set, $st, $live);   // Herd: Haus 7000
+check(near(outW($sim), 2300, 5), 'T18 Wallbox ausnehmen: Hausspitze 7000 W -> Batterie 2300 W (' . outW($sim) . ')');
+$set['Peak_WallboxMode'] = 1;
+$sim = new Gen24Sim();
+$st = [];
+$r = run($ctl, $sim, snapP(70, 1000, 17600, 0, -400, 11000), $set, $st, $live);
+check(near(outW($sim), 9500, 5) && strpos(implode(' ', $r['warnings']), 'Batterie muesste 13300 W liefern') !== false,
+    'T18 Batterie deckt: 13300 W gefordert, 9500 W moeglich, Warnung (' . outW($sim) . ')');
+
+// Netzladung (MinChg) nur bis zum freien Rest
+$set = settingsOf(['Peak_Mode' => 2, 'MinChg_Mode' => 2, 'MinChg_Manual_W' => 5000, 'MinChg_Manual_TargetSOC' => 100]);
+$sim = new Gen24Sim();
+$st = [];
+$r = run($ctl, $sim, snapP(50, 1000, 7000, 0, 5000), $set, $st, $live);   // Haus 2000, laedt 5000
+check(near(outW($sim), -2700, 5) && strpos(implode(' ', $r['warnings']), 'MinChg 5000 W auf 2700 W gekuerzt') !== false,
+    'T18 MinChg 5000 W auf 2700 W gekuerzt (4700 - 2000) (' . outW($sim) . ')');
+run($ctl, $sim, snapP(50, 1005, 4700, 0, 2700), $set, $st, $live);
+check(near(outW($sim), -2700, 5), 'T18 Netzladung stabil');
+run($ctl, $sim, snapP(50, 1010, 7700, 0, 2700), $set, $st, $live);   // Haus jetzt 5000
+check(near(outW($sim), 0, 5) || $sim->r['mod'] === 0, 'T18 Haus 5000 W: Netzladung sofort auf 0 (' . outW($sim) . ', Mod ' . $sim->r['mod'] . ')');
+run($ctl, $sim, snapP(50, 1015, 2000, 0, 0), $set, $st, $live);   // Haus wieder 2000
+check($sim->r['mod'] === 0 || near(outW($sim), 0, 5), 'T18 Erhoehung der Netzladung erst nach 30 s');
+run($ctl, $sim, snapP(50, 1045, 2000, 0, 0), $set, $st, $live);
+check(near(outW($sim), -2700, 5), 'T18 nach 30 s wieder 2700 W (' . outW($sim) . ')');
+
+// AUTO: Viertelstunden-Budget im Regelkreis (LimDis 0 = Batterie sonst gesperrt)
+function quarterRun(StorcController $c, array $set, int $q0, callable $house, array &$st, array $props, float &$battWs): float
+{
+    $sim = new Gen24Sim();
+    $battWs = 0.0;
+    $sumImp = 0.0;
+    for ($t = $q0; $t < $q0 + 900; $t += 5) {
+        $need = $house($t - $q0);
+        $cap = outW($sim);
+        $bat = $cap === null ? $need : min($need, max(0.0, $cap));
+        $imp = $need - $bat;
+        run($c, $sim, snapP(60, $t, $imp, 0, -$bat), $set, $st, $props);
+        // nach dem Zyklus gilt der neue Wert fuer die naechsten 5 s
+        $cap = outW($sim);
+        $bat = $cap === null ? $need : min($need, max(0.0, $cap));
+        $sumImp += ($need - $bat) * 5;
+        $battWs += $bat * 5;
+    }
+    return $sumImp / 900;
+}
+$Q0 = mktime(10, 0, 0, 12, 8, 2026);
+$spike = function (int $sec) { return ($sec >= 300 && $sec < 600) ? 8000.0 : 1800.0; };
+$set = settingsOf(['Peak_Mode' => 1, 'LimDis_Mode' => 2, 'LimDis_Manual_W' => 0]);
+$st = [];
+$bAuto = 0.0;
+$avg = quarterRun($ctl, $set, $Q0, $spike, $st, $live, $bAuto);
+check($avg <= 5000, 'T18 AUTO: 5 min 8000 W, Viertelstundenmittel unter 5000 W (' . round($avg) . ' W)');
+$setM = settingsOf(['Peak_Mode' => 2, 'LimDis_Mode' => 2, 'LimDis_Manual_W' => 0]);
+$stM = [];
+$bMan = 0.0;
+$avgM = quarterRun($ctl, $setM, $Q0, $spike, $stM, $live, $bMan);
+check($bAuto < $bMan * 0.8, 'T18 AUTO braucht weniger Batterie als MANUELL (' . round($bAuto / 3600) . ' Wh gegen ' . round($bMan / 3600) . ' Wh)');
+check($avgM <= 5000, 'T18 MANUELL haelt das Mittel ebenfalls (' . round($avgM) . ' W)');
+// Kurze Spitze nach einer ruhigen Phase: das gesparte Budget deckt sie, keine Batterie
+$mid = function (int $sec) { return ($sec >= 480 && $sec < 600) ? 7500.0 : 1800.0; };
+$st = [];
+$bE = 0.0;
+$avgE = quarterRun($ctl, $set, $Q0, $mid, $st, $live, $bE);
+check($bE == 0.0 && $avgE < 5000, 'T18 AUTO: 2 min 7500 W nach 8 ruhigen Minuten kostet keine Batterie (' . round($avgE) . ' W)');
+$stM = [];
+$bMM = 0.0;
+quarterRun($ctl, $setM, $Q0, $mid, $stM, $live, $bMM);
+check($bMM > 0, 'T18 MANUELL nutzt dafuer Batterie (' . round($bMM / 3600) . ' Wh)');
+// Hinweis: Das Restbudget wird gleichmaessig auf die Restzeit verteilt (Zukunft unbekannt). Am Anfang der
+// Viertelstunde ist noch nichts gespart, AUTO verhaelt sich dort wie MANUELL.
+$early = function (int $sec) { return $sec < 120 ? 8000.0 : 1800.0; };
+$st = [];
+$bE = 0.0;
+quarterRun($ctl, $set, $Q0, $early, $st, $live, $bE);
+$stM = [];
+$bEM = 0.0;
+quarterRun($ctl, $setM, $Q0, $early, $stM, $live, $bEM);
+check($bE <= $bEM && $bE > 0, 'T18 AUTO: Spitze am Anfang wie MANUELL (' . round($bE / 3600) . ' gegen ' . round($bEM / 3600) . ' Wh)');
+$late = function (int $sec) { return $sec >= 600 ? 9000.0 : 3000.0; };
+$st = [];
+$bL = 0.0;
+$avgL = quarterRun($ctl, $set, $Q0, $late, $st, $live, $bL);
+check($avgL <= 5000 && $bL > 0, 'T18 AUTO: lange Spitze am Ende, Mittel unter 5000 W (' . round($avgL) . ' W)');
+
+// Dynamisches Ziel: nach einer Viertelstunde mit 9000 W wird bis 8700 W nicht mehr gekappt
+$st = [];
+$b = 0.0;
+quarterRun($ctl, settingsOf(['LimDis_Mode' => 2, 'LimDis_Manual_W' => 0]), $Q0, function () { return 9000.0; }, $st, $live, $b);   // Peak OFF, misst trotzdem
+$b = 0.0;
+$avgD = quarterRun($ctl, $set, $Q0 + 900, function () { return 8000.0; }, $st, $live, $b);
+check(near($st['Peak']['max']['w'] ?? 0.0, 9000.0, 60) && $b == 0.0 && near($avgD, 8000, 1), 'T18 dynamisches Ziel: 8000 W unter Monatsmaximum ~9000 W, keine Batterie ('
+    . json_encode($st['Peak']['max'] ?? null) . ', Batterie ' . round($b / 3600) . ' Wh, Mittel ' . round($avgD) . ' W)');
+$st2 = $st;
+$b = 0.0;
+quarterRun($ctl, array_merge($set, ['Peak_DynTarget' => 0]), $Q0 + 1800, function () { return 8000.0; }, $st2, $live, $b);
+check($b > 0, 'T18 ohne dynamisches Ziel wird wieder auf 5000 W gekappt');
+// Monatswechsel: Maximum vom November gilt im Dezember nicht
+$st = [];
+$b = 0.0;
+$N = mktime(23, 45, 0, 11, 30, 2026);
+quarterRun($ctl, settingsOf(['LimDis_Mode' => 2, 'LimDis_Manual_W' => 0]), $N, function () { return 9000.0; }, $st, $live, $b);
+$b = 0.0;
+quarterRun($ctl, $set, $N + 900, function () { return 8000.0; }, $st, $live, $b);
+check($b > 0 && ($st['Peak']['mKey'] ?? '') === '2026-11', 'T18 neuer Monat: kein dynamisches Ziel aus dem Vormonat (' . round($b / 3600) . ' Wh Batterie)');
+
 // ---------- T14: Zufallstests (Fuzz) ----------
 mt_srand(20261121);
 $vals = [-1, 0, 100, 500, 1000, 2000, 3000, 5000, 9500, 12000];
@@ -432,6 +611,12 @@ for ($n = 0; $n < $iterations; $n++) {
     $set['MinDis_Manual_FloorSOC'] = mt_rand(0, 100);
     $set['WbDis_Mode'] = mt_rand(0, 3);
     $set['WbDis_StopDelaySec'] = mt_rand(0, 1) ? 0 : 300;
+    $set['Peak_Mode'] = mt_rand(0, 2);
+    $set['Peak_TargetW'] = (float)mt_rand(0, 170) * 100;
+    $set['Peak_ReserveSOC'] = mt_rand(0, 1) ? 0 : mt_rand(0, 100);
+    $set['Peak_ReserveW'] = (float)$vals[mt_rand(0, count($vals) - 1)];
+    $set['Peak_WallboxMode'] = mt_rand(0, 1);
+    $set['Peak_DynTarget'] = mt_rand(0, 1);
     $soc = mt_rand(0, 1000) / 10;
     $fs = snap($soc);
     $fs->now = 1000000 + $n * 5;

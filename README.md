@@ -87,7 +87,7 @@ Takt wie der Controller: Trigger auf `LastUpdate` des MASTER Grid Smart Meter, T
     php tests/ReportTest.php       # Energy-Report-Kern (37 Pruefungen)
     php tests/ReportModuleTest.php # Energy-Report-Modul gegen einen IPS-Mock (24 Pruefungen)
 
-Kern-Tests: 106 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
+Kern-Tests: 142 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
 Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
 
 ## Annahmen und offene Punkte
@@ -106,7 +106,7 @@ Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
   State, Warn, Release), 2 zusaetzlich eine Cycle-Zeile pro Zyklus mit Restzeit bis zum Heartbeat, 3 zusaetzlich Input, Regs,
   Func (Forderung je Funktion) und Plan. Fehler (fehlgeschlagener Write, Schreibsperre, Ausnahme) stehen unabhaengig davon
   im Meldungsfenster (KL_ERROR). Warnung, wenn bei eigener Seite und Mod != 0 laenger als 2/3 der Watchdog-Zeit kein Write kam.
-- Modul-Test (73 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
+- Modul-Test (81 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
 - Readback: nach einem Write wartet das Modul 6 s, wiederholt bis zu 3-mal und sperrt dann das Schreiben (Button "Fehler zuruecksetzen").
 - Wallbox Discharge Limit (`WbDis`, 07.12.2026): begrenzt die Batterie-Entladung nur, solange das Auto laedt
   (Start ab `WbDis_StartW` 1000 W, Ende nach `WbDis_StopDelaySec` 300 s darunter; fehlende oder veraltete Wallbox-Leistung
@@ -114,5 +114,11 @@ Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
   (Limit = Hausverbrauch ohne Wallbox abzueglich PV = Bezug - Einspeisung - Batterie - Wallbox, mind. 0, 100-W-Raster,
   Totband 300 W, Absenkung erst nach 30 s; ohne frische Netzdaten gilt `WbDis_Manual_W`). Status `Wallbox_Charging`,
   Warnung bei aktivem Mode ohne gueltige Wallbox-Leistung (`WallboxMaxAgeSec`, 30 s). Mit LimDis gilt das kleinere Limit.
-- Nicht enthalten: Spitzenkappung, Forecast (kommen als zusaetzliche Funktionen), Reporting (eigenes Modul `EnergyReport`).
+- Spitzenkappung (`Peak`, 08.12.2026): Modes 0 OFF, 1 AUTO (Viertelstunden-Budget auf das Ziel, mind. 2 kW, optional dynamisch
+  auf das Monatsmaximum), 2 MANUELL (feste Grenze `Peak_TargetW` 0-17000 W). Marge `Peak_MarginW` (300 W).
+  Unter `Peak_ReserveSOC` wird die Entladung auf `Peak_ReserveW` begrenzt, das Netz liefert bis zur Grenze, die Batterie den Rest.
+  Die Batterie darf den Ueberschuss ueber der Grenze auch gegen LimDis/WbDis liefern (Arbiter `STAGE_OVERRIDE`),
+  Min Charge wird auf den freien Rest gekuerzt (`CAP_GRID_CHARGE`). `Peak_WallboxMode` 0 nimmt die Autoladung aus.
+  Status: `Peak_Active`, `Peak_AllowedW`, `Peak_OverrideW`, `Peak_QuarterAvgW`, `Peak_MonthMaxW`.
+- Nicht enthalten: Nachladen fuer die Spitzen-Reserve, Forecast (kommen spaeter).
 - Beide Richtungen 0 W: Entladung auf `fallbackW` (50 W), laut Community lehnt der GEN24 beides auf 0 ab. Am Geraet zu verifizieren.

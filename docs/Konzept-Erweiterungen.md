@@ -107,6 +107,18 @@ Neu:
 
 ## 3. Spitzenkappung (ID `Peak`)
 
+**Umgesetzt (Code v1, 08.12.2026, `libs/Functions/PeakShaving.php`), noch nicht in IPS getestet.** Abweichungen und Präzisierungen zum Entwurf unten:
+- Modes 0 OFF, 1 AUTO (Viertelstunden-Budget), 2 MANUELL (feste Momentangrenze, `Peak_TargetW` 0–17 000 W, Profil `STORC.WattGrid`).
+- Bedarf = Bezug − Einspeisung − Batterie(+ = Laden). Erlaubt: MANUELL `TargetW − Marge`; AUTO `((Ziel − Marge) × 900 s − bisheriger Bezug) / Restzeit`,
+  Ziel mind. 2 kW, mit `Peak_DynTarget` zusätzlich höchstens das Budget des Monatsmaximums (minus Marge). Wallbox Mode 0: + Wallbox-Leistung.
+- Spitzen-Reserve in beiden Modes: unter `Peak_ReserveSOC` (Standard 0 = aus, Hysterese `SocHyst`) Entladung max. `Peak_ReserveW`.
+- Kappen über `STAGE_OVERRIDE`: Batterie mind. Bedarf − erlaubt (100-W-Raster), hebt LimDis/WbDis/Reserve an (Ergänzung A, E13).
+  Erhöhung sofort ab 200 W, Absenkung ab 300 W nach 30 s. Ohne andere Obergrenze bleibt die Entladung frei (Mod 0).
+- Netzladung: `CAP_GRID_CHARGE` kürzt MinChg auf erlaubt − Bedarf (Senkung sofort, Erhöhung ab 300 W nach 30 s).
+- AUTO verteilt das Restbudget gleichmäßig auf die Restzeit (Zukunft unbekannt). Am Anfang einer Viertelstunde verhält es sich wie MANUELL,
+  gespartes Budget gibt später Spielraum (Test: 2 min 7500 W nach 8 ruhigen Minuten ohne Batterie).
+- Status: `Peak_Active`, `Peak_AllowedW`, `Peak_OverrideW`, `Peak_QuarterAvgW`, `Peak_MonthMaxW`. Nachladen und Forecast-Bedingungen: v2.
+
 ### Ausgangslage: Wann entsteht überhaupt Netzbezug?
 
 Im Normalbetrieb (Mod 0) regelt der GEN24 seinen Primärzähler auf 0. Die Batterie deckt also das ganze Haus bis 9500 W. Bezug entsteht nur:
@@ -271,6 +283,11 @@ Gestaffelt gerechnet sind das ca. 46,90 €/Monat netto. Mit 5 kW wären es ca. 
 | E6 | Alte Wallbox-Stufen bedeuten „unter 95 % max. 1500 W, unter 85 % max. 100 W“. Mit der neuen „unter SOC“-Logik direkt übernehmbar |
 | E7 | Ladestart 1000 W und Ende-Verzögerung 300 s bleiben, als **Settings-Variablen** (`WbDis_StartW`, `WbDis_StopDelaySec`) |
 | E8 | Reporting als eigenes Modul (`EnergyReport`), Wallbox-Funktion als eigene Funktion `WbDis` (Antwort des Nutzers auf Frage 1, 06.12.) |
+| E9 (08.12.) | Energy Report läuft in IPS, Viertelstundenwerte passen zum 15-Minuten-Skript. Grundlage für die Spitzenkappung bestätigt |
+| E10 (08.12.) | Peak AUTO: Grundziel 5 kW, dynamisches Ziel max(Grundziel, Monatsmaximum − Marge), mind. 2 kW. `Peak_WallboxMode` Standard 0 (Wallbox ausnehmen) |
+| E11 (08.12.) | `Peak_Mode` 2 MANUELL (feste Momentangrenze) ist gewünscht. `Peak_TargetW` dort 0–17 000 W (Hausanschluss 3 × 25 A), eigenes Profil nötig. Plan des Nutzers: über `Peak_ReserveSOC` normal, darunter Netzbezug bis `Peak_TargetW`, Überschuss aus der Batterie |
+| E12 (08.12.) | `Peak_MarginW` als Einstellung (Standard 300 W). Kein Vorlauf in v1. `Peak_ReserveSOC`/`Peak_ReserveW` sind Einstellungen des Moduls, nicht des GEN24. Gerätetest offen: Schläft der GEN24 ein, wenn wir die Entladung über dem nativen Mindest-SOC sperren (wie am 29.11. bei ca. 45 % SOC beobachtet), und wie schnell reagiert er dann? |
+| E13 (08.12.) | Ergänzung A angenommen: Die Spitzenkappung darf auch über der Reserve Entlade-Limits (LimDis, WbDis) anheben (`STAGE_OVERRIDE`) |
 
 ## 9. Offene Fragen (Stand 07.12.2026) – beantwortet
 
