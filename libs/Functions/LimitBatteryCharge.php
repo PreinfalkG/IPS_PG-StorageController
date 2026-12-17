@@ -10,6 +10,11 @@ class StorcLimitBatteryCharge extends StorcFunctionBase
         return 'ab SOC';
     }
 
+    protected function hystLabel(): string
+    {
+        return 'Stufen Hyst';
+    }
+
     protected function stepWLabel(): string
     {
         return 'max W';

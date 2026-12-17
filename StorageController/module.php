@@ -59,8 +59,8 @@ class StorageController extends IPSModule
         parent::ApplyChanges();
         $this->createProfiles();
 
-        // Settings-Variablen aus dem Schema der Funktionen
-        $pos = 10;
+        // Settings-Variablen aus dem Schema der Funktionen, Position fest je Funktionsblock (positionFor)
+        $extra = 0;
         $funcs = StorcRegistry::defaultFunctions((int)$this->ReadPropertyInteger('Steps'));
         foreach (array_merge(StorcRegistry::globalSchema(), StorcRegistry::schema($funcs)) as $def) {
             list($ident, $name, $type, $default) = $def;
@@ -75,33 +75,54 @@ class StorageController extends IPSModule
                 }
             }
             $profile = $this->profileFor($ident, $type);
-            if ($type === 'int') {
-                $this->RegisterVariableInteger($ident, $name, $profile, $pos++);
-            } else {
-                $this->RegisterVariableFloat($ident, $name, $profile, $pos++);
+            $pos = $this->positionFor($ident);
+            if ($pos === null) {
+                $pos = 900 + $extra++;   // unbekannte Variable: ans Ende
             }
+            if ($type === 'int') {
+                $this->RegisterVariableInteger($ident, $name, $profile, $pos);
+            } else {
+                $this->RegisterVariableFloat($ident, $name, $profile, $pos);
+            }
+            // RegisterVariable* setzt die Position nur beim Anlegen, bestehende Variablen hier nachziehen
+            IPS_SetPosition($this->GetIDForIdent($ident), $pos);
             $this->EnableAction($ident);
             if ($isNew) {
                 $this->SetValue($ident, $default);
             }
         }
         // Status-Variablen
-        $this->RegisterVariableString('State', 'State', '', 500);
-        $this->RegisterVariableString('Decision_Reason', 'Decision Reason', '', 510);
-        $this->RegisterVariableString('Warnings', 'Warnings', '', 520);
-        $this->RegisterVariableString('WouldWrite', 'Would Write', '', 530);
-        $this->RegisterVariableInteger('Target_Mod', 'Target Mod', '', 540);
-        $this->RegisterVariableFloat('Target_InWRte_W', 'Target InWRte W', 'STORC.Watt', 550);
-        $this->RegisterVariableFloat('Target_OutWRte_W', 'Target OutWRte W', 'STORC.Watt', 560);
-        $this->RegisterVariableInteger('Last_Write', 'Last Write', '~UnixTimestamp', 570);
-        $this->RegisterVariableInteger('Write_OK_Cnt', 'Write OK Cnt', '', 580);
-        $this->RegisterVariableInteger('Write_Err_Cnt', 'Write Err Cnt', '', 590);
-        $this->RegisterVariableBoolean('Wallbox_Charging', 'Wallbox Charging', '', 600);
-        $this->RegisterVariableBoolean('Peak_Active', 'Peak Shaving Active', '', 610);
-        $this->RegisterVariableFloat('Peak_AllowedW', 'Peak Shaving Allowed Grid W', 'STORC.WattGrid', 620);
-        $this->RegisterVariableFloat('Peak_OverrideW', 'Peak Shaving Battery Override W', 'STORC.WattGrid', 630);
-        $this->RegisterVariableFloat('Peak_QuarterAvgW', 'Peak Shaving Quarter Avg W', 'STORC.WattGrid', 640);
-        $this->RegisterVariableFloat('Peak_MonthMaxW', 'Peak Shaving Month Max W', 'STORC.WattGrid', 650);
+        // Status-Variablen ab Position 600 (bis 17.12.2026 ab 500, bestehende werden verschoben)
+        $status = [
+            ['State', 'State', 'S', '', 600],
+            ['Decision_Reason', 'Decision Reason', 'S', '', 610],
+            ['Warnings', 'Warnings', 'S', '', 620],
+            ['WouldWrite', 'Would Write', 'S', '', 630],
+            ['Target_Mod', 'Target Mod', 'I', '', 640],
+            ['Target_InWRte_W', 'Target InWRte W', 'F', 'STORC.Watt', 650],
+            ['Target_OutWRte_W', 'Target OutWRte W', 'F', 'STORC.Watt', 660],
+            ['Last_Write', 'Last Write', 'I', '~UnixTimestamp', 670],
+            ['Write_OK_Cnt', 'Write OK Cnt', 'I', '', 680],
+            ['Write_Err_Cnt', 'Write Err Cnt', 'I', '', 690],
+            ['Wallbox_Charging', 'Wallbox Charging', 'B', '', 700],
+            ['Peak_Active', 'Peak Shaving Active', 'B', '', 710],
+            ['Peak_AllowedW', 'Peak Shaving Allowed Grid W', 'F', 'STORC.WattGrid', 720],
+            ['Peak_OverrideW', 'Peak Shaving Battery Override W', 'F', 'STORC.WattGrid', 730],
+            ['Peak_QuarterAvgW', 'Peak Shaving Quarter Avg W', 'F', 'STORC.WattGrid', 740],
+            ['Peak_MonthMaxW', 'Peak Shaving Month Max W', 'F', 'STORC.WattGrid', 750],
+        ];
+        foreach ($status as [$ident, $name, $t, $profile, $pos]) {
+            if ($t === 'S') {
+                $this->RegisterVariableString($ident, $name, $profile, $pos);
+            } elseif ($t === 'I') {
+                $this->RegisterVariableInteger($ident, $name, $profile, $pos);
+            } elseif ($t === 'F') {
+                $this->RegisterVariableFloat($ident, $name, $profile, $pos);
+            } else {
+                $this->RegisterVariableBoolean($ident, $name, $profile, $pos);
+            }
+            IPS_SetPosition($this->GetIDForIdent($ident), $pos);
+        }
 
         // Ereignisgesteuert: Trigger-Variable (MASTER Grid Smart Meter LastUpdate, 5 s), sonst Netzbezug, sonst SOC
         foreach ($this->GetMessageList() as $senderId => $messages) {
@@ -713,6 +734,38 @@ class StorageController extends IPSModule
         }
     }
 
+    /**
+     * Feste Position der Settings-Variablen (Entscheidung 17.12.2026). Je Funktion ein Block mit gleichem Aufbau:
+     * +0 Mode, +1..+4 Allgemein (WbDis Start/Stop), +5..+8 MANUELL, +9 Hysterese, +10.. Stufen (SOC, W je Stufe).
+     * Reserve_SOC 10, MinChg 100, MinDis 150, LimChg 200, LimDis 250, WbDis 300, Peak 400, Status ab 600.
+     */
+    private function positionFor(string $ident): ?int
+    {
+        if ($ident === 'Reserve_SOC') {
+            return 10;
+        }
+        $peak = ['Peak_Mode' => 0, 'Peak_TargetW' => 1, 'Peak_MarginW' => 2, 'Peak_DynTarget' => 3, 'Peak_WallboxMode' => 4,
+            'Peak_ReserveSOC' => 5, 'Peak_ReserveW' => 6, 'Peak_Hyst' => 7];
+        if (isset($peak[$ident])) {
+            return 400 + $peak[$ident];
+        }
+        $base = ['MinChg' => 100, 'MinDis' => 150, 'LimChg' => 200, 'LimDis' => 250, 'WbDis' => 300];
+        $p = strpos($ident, '_');
+        if ($p === false || !isset($base[substr($ident, 0, $p)])) {
+            return null;
+        }
+        $b = $base[substr($ident, 0, $p)];
+        $rest = substr($ident, $p + 1);
+        $fixed = ['Mode' => 0, 'StartW' => 1, 'StopDelaySec' => 2, 'Manual_W' => 5, 'Manual_TargetSOC' => 6, 'Manual_FloorSOC' => 6, 'Hyst' => 9];
+        if (isset($fixed[$rest])) {
+            return $b + $fixed[$rest];
+        }
+        if (preg_match('/^Stufe(\d)_(SOC|W)$/', $rest, $m)) {
+            return $b + 10 + ((int)$m[1] - 1) * 2 + ($m[2] === 'W' ? 1 : 0);
+        }
+        return null;
+    }
+
     private function profileFor(string $ident, string $type): string
     {
         if ($ident === 'WbDis_Mode') {
@@ -779,8 +832,11 @@ class StorageController extends IPSModule
             IPS_CreateVariableProfile('STORC.Hyst', 2);
             IPS_SetVariableProfileText('STORC.Hyst', '', ' %');
             IPS_SetVariableProfileDigits('STORC.Hyst', 1);
-            IPS_SetVariableProfileValues('STORC.Hyst', -1, 20, 0.5);
         }
+        // Suffix "%": Symcon zeigt den Wert als (Wert - Min) * 100 / (Max - Min) an. Nur mit Min 0 / Max 100
+        // entspricht die Anzeige dem Wert (vorher -1..20: 9,5 wurde als 50 % angezeigt). Min/Max begrenzen
+        // den Wert nicht, -1 (global) bleibt eingebbar. Auch bei bestehendem Profil setzen (Korrektur 17.12.2026).
+        IPS_SetVariableProfileValues('STORC.Hyst', 0, 100, 0.5);
         if (!IPS_VariableProfileExists('STORC.Seconds')) {
             IPS_CreateVariableProfile('STORC.Seconds', 1);
             IPS_SetVariableProfileText('STORC.Seconds', '', ' s');

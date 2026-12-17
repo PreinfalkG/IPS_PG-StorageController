@@ -22,6 +22,7 @@ function GetValue($id) { global $W; return $W['vars'][$id]['v']; }
 function IPS_GetVariable($id) { global $W; return ['VariableUpdated' => $W['vars'][$id]['u']]; }
 function IPS_GetName($id) { global $W; return $W['names'][$id] ?? ''; }
 function IPS_SetName($id, $n) { global $W; $W['names'][$id] = $n; }
+function IPS_SetPosition($id, $p) { global $W; $W['pos'][$id] = $p; }
 function IPS_SemaphoreEnter($n, $ms) { return true; }
 function IPS_SemaphoreLeave($n) { return true; }
 function IPS_Sleep($ms) { }
@@ -77,18 +78,20 @@ class IPSModule
     public function RegisterTimer($n, $i, $s) {}
     public function SetTimerInterval($n, $i) {}
     // Wie IPS: Name nur beim Anlegen setzen, bei bestehender Variable bleibt er
-    public function RegisterVariableInteger($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, 0); }
-    public function RegisterVariableFloat($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, 0.0); }
-    public function RegisterVariableBoolean($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, false); }
-    private function regVar($i, $n, $d)
+    // Wie IPS: Position nur beim Anlegen setzen
+    public function RegisterVariableInteger($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, 0, $pos); }
+    public function RegisterVariableFloat($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, 0.0, $pos); }
+    public function RegisterVariableBoolean($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, false, $pos); }
+    public function RegisterVariableString($i, $n, $p = '', $pos = 0) { $this->regVar($i, $n, '', $pos); }
+    private function regVar($i, $n, $d, $pos)
     {
         global $W;
         if (!array_key_exists($i, $this->vars)) {
             $this->vars[$i] = $d;
             $W['names'][$this->GetIDForIdent($i)] = $n;
+            $W['pos'][$this->GetIDForIdent($i)] = $pos;
         }
     }
-    public function RegisterVariableString($i, $n, $p = '', $pos = 0) { $this->vars[$i] = $this->vars[$i] ?? ''; }
     public function GetIDForIdent($i) { return array_key_exists($i, $this->vars) ? 1000 + array_search($i, array_keys($this->vars)) : false; }
     public function EnableAction($i) {}
     public function SetValue($i, $v) { $this->vars[$i] = $v; }
@@ -496,6 +499,34 @@ check($m->vars['MinChg_Mode'] === 0 && $has($m, '/^Once: MinChg AUTO-ONCE: alle 
 wvar(100, 88.0);
 $m->Cycle();
 check($W['sim']->r['mod'] === 0 && $m->vars['MinChg_Mode'] === 0, 'x) danach kein Nachladen');
+
+// ---- y) Feste Positionen je Block und Namen der Hysterese ----
+resetWorld();
+$W['names'] = [];
+$W['pos'] = [];
+$m = newModule();
+$ps = function (string $ident) use ($m) { global $W; return $W['pos'][$m->GetIDForIdent($ident)] ?? null; };
+$nm = function (string $ident) use ($m) { global $W; return $W['names'][$m->GetIDForIdent($ident)]; };
+check($ps('Reserve_SOC') === 10 && $ps('MinChg_Mode') === 100 && $ps('MinChg_Manual_W') === 105 && $ps('MinChg_Manual_TargetSOC') === 106
+    && $ps('MinChg_Hyst') === 109 && $ps('MinChg_Stufe1_SOC') === 110 && $ps('MinChg_Stufe1_W') === 111 && $ps('MinChg_Stufe3_W') === 115, 'y) MinChg-Block 100');
+check($ps('MinDis_Mode') === 150 && $ps('MinDis_Manual_FloorSOC') === 156 && $ps('LimChg_Mode') === 200 && $ps('LimChg_Hyst') === 209
+    && $ps('LimDis_Stufe2_SOC') === 262 && $ps('WbDis_StartW') === 301 && $ps('WbDis_StopDelaySec') === 302 && $ps('WbDis_Hyst') === 309, 'y) Bloecke MinDis 150, LimChg 200, LimDis 250, WbDis 300');
+check($ps('Peak_Mode') === 400 && $ps('Peak_ReserveW') === 406 && $ps('Peak_Hyst') === 407 && $ps('State') === 600 && $ps('Peak_MonthMaxW') === 750, 'y) Peak 400, Status ab 600');
+$allPos = [];
+foreach (array_keys($m->vars) as $ident) {
+    $allPos[] = $ps($ident);
+}
+check(count($allPos) === count(array_unique($allPos)) && !in_array(null, $allPos, true) && max($allPos) < 900, 'y) keine doppelte Position, keine unbekannte Variable');
+check($nm('MinChg_Hyst') === 'Min Battery Charge SOC Hyst' && $nm('LimChg_Hyst') === 'Limit Battery Charge Stufen Hyst'
+    && $nm('WbDis_Hyst') === 'Wallbox Discharge Limit Stufen Hyst' && $nm('Peak_Hyst') === 'Peak Shaving Reserve Hyst', 'y) Namen der Hysterese');
+// bestehende Instanz: alte Positionen und alte Namen werden nachgezogen
+$W['pos'][$m->GetIDForIdent('LimChg_Stufe1_SOC')] = 22;
+$W['pos'][$m->GetIDForIdent('State')] = 500;
+$W['names'][$m->GetIDForIdent('LimDis_Hyst')] = 'Limit Battery Discharge SOC Hyst';
+$W['names'][$m->GetIDForIdent('Peak_Hyst')] = 'Peak Shaving Reserve SOC Hyst';
+$m->ApplyChanges();
+check($ps('LimChg_Stufe1_SOC') === 210 && $ps('State') === 600, 'y) bestehende Variablen werden verschoben');
+check($nm('LimDis_Hyst') === 'Limit Battery Discharge Stufen Hyst' && $nm('Peak_Hyst') === 'Peak Shaving Reserve Hyst', 'y) alte Hyst-Namen werden umbenannt');
 
 echo "\n$count Pruefungen, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);

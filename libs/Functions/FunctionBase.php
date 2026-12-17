@@ -55,7 +55,8 @@ abstract class StorcFunctionBase
         $id = $this->id();
         $out = [
             [$id . '_Mode', $this->title() . ' Mode', 'int', 0],
-            [$id . '_Hyst', $this->title() . ' SOC Hyst', 'float', -1.0],
+            [$id . '_Hyst', $this->title() . ' ' . $this->hystLabel(), 'float', -1.0,
+                $this->hystLabel() === 'SOC Hyst' ? [] : [$this->title() . ' SOC Hyst']],
             [$id . '_Manual_W', $this->title() . ' Manual W', 'float', $this->defaultManualW()],
         ];
         foreach ($this->extraManual() as $e) {
@@ -74,6 +75,15 @@ abstract class StorcFunctionBase
     protected function stepSocLabel(): string
     {
         return 'SOC';
+    }
+
+    /**
+     * Beschriftung der Hysterese: "SOC Hyst" (gilt fuer AUTO und MANUELL, weil MANUELL einen Ziel-/Untergrenzen-SOC hat)
+     * oder "Stufen Hyst" (Limits: nur AUTO).
+     */
+    protected function hystLabel(): string
+    {
+        return 'SOC Hyst';
     }
 
     /** Beschriftung der Stufen-Leistung: "W" (Mindestwerte) oder "max W" (Limits). */

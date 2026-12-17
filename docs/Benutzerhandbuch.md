@@ -60,8 +60,22 @@ Bleibt das Update aus, übernimmt ein Timer (`CycleSec`, 10 s).
 - Je Funktion gibt es 1–5 Stufen (Property `Steps`, Standard 3). Jede Stufe hat eine SOC-Schwelle und einen Wattwert.
 - Die Reihenfolge der Stufen ist egal, es zählt nur die Schwelle.
 - Alle Schwellen haben eine Hysterese. Dadurch springt eine Stufe am Schwellwert nicht hin und her.
-  - Jede Funktion hat dafür eine eigene Variable `<ID>_Hyst` (in %, 0–20, Schritt 0,5): `MinChg_Hyst`, `LimChg_Hyst`, `LimDis_Hyst`, `MinDis_Hyst`, `WbDis_Hyst`, `Peak_Hyst` (für die Spitzen-Reserve).
+  - Jede Funktion hat dafür eine eigene Variable `<ID>_Hyst` (in %, Schritt 0,5; Profil 0–100, weil Symcon ein „%“-Suffix relativ zu Min/Max anzeigt): `MinChg_Hyst`, `LimChg_Hyst`, `LimDis_Hyst`, `MinDis_Hyst`, `WbDis_Hyst`, `Peak_Hyst` (für die Spitzen-Reserve).
   - −1 (Standard) bedeutet: Es gilt die globale `SocHyst` aus dem Formular (1 %).
+  - Der Name zeigt, wofür sie gilt:
+    - „… SOC Hyst“ (MinChg, MinDis): AUTO und MANUELL, weil auch MANUELL einen Ziel- bzw. Untergrenzen-SOC hat.
+    - „… Stufen Hyst“ (LimChg, LimDis, WbDis): nur die AUTO-Stufen.
+    - „Peak Shaving Reserve Hyst“: nur die Spitzen-Reserve.
+
+**Anordnung der Variablen:** Jede Funktion hat einen festen Block mit gleichem Aufbau:
+- Blöcke: Reserve_SOC 10, Min Battery Charge 100, Min Battery Discharge 150, Limit Battery Charge 200, Limit Battery Discharge 250, Wallbox Discharge Limit 300, Peak Shaving 400, Status-Variablen ab 600.
+- Aufbau im Block:
+  - +0 Mode
+  - +1/+2 Allgemein (WbDis Start W, Stop Delay)
+  - +5/+6 MANUELL
+  - +9 Hysterese
+  - ab +10 die Stufen (SOC, W)
+- „Übernehmen“ setzt die Positionen auch bei bestehenden Variablen neu.
   - Beispiel: Mit MinChg-Stufe 3 „1500 W bis 90 %“ und `MinChg_Hyst` = 10 lädt der Controller erst unter 80 % wieder nach. Bei 1 % wäre es schon unter 89 % (Pendeln 89/90 %).
 
 Wochenpläne oder Skripte setzen einfach die Settings-Variablen. Das Modul liest sie in jedem Zyklus neu.

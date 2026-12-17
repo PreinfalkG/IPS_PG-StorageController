@@ -10,6 +10,11 @@ class StorcLimitBatteryDischarge extends StorcFunctionBase
         return 'unter SOC';
     }
 
+    protected function hystLabel(): string
+    {
+        return 'Stufen Hyst';   // gilt auch fuer WbDis (erbt)
+    }
+
     protected function stepWLabel(): string
     {
         return 'max W';
