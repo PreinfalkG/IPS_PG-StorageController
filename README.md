@@ -87,7 +87,7 @@ Takt wie der Controller: Trigger auf `LastUpdate` des MASTER Grid Smart Meter, T
     php tests/ReportTest.php       # Energy-Report-Kern (37 Pruefungen)
     php tests/ReportModuleTest.php # Energy-Report-Modul gegen einen IPS-Mock (24 Pruefungen)
 
-Kern-Tests: 142 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
+Kern-Tests: 166 Pruefungen, darunter 30000 Zufallszyklen (Fuzz): keine Exception 3, Fenster nie ungueltig, nie beide Richtungen 0 W,
 Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
 
 ## Annahmen und offene Punkte
@@ -98,7 +98,11 @@ Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
 - ChaGriSet wird nie geschrieben (Entscheidung 22.11.2026). Steht das Register auf 0, enthaelt `warnings` bzw. das Log eine Warnung.
 - Watchdog `rvrtSec` Standard 900 s, wird nur geschrieben, wenn Mod != 0.
 - Einspeisedeckel (`MaxExportW`, Standard 12400 W, Marge 500 W): kuerzt Min Battery Discharge. Fehlen frische Netzdaten, wird Min Battery Discharge ignoriert.
-- Stufen (AUTO): Es gilt der Wert der Stufe, in deren SOC-Bereich der SOC liegt, die Reihenfolge der Stufen ist egal, Hysterese 1 %.
+- Hysterese je Funktion (17.12.2026): `<ID>_Hyst` (%, Profil `STORC.Hyst`), -1 = globale `SocHyst`. Gilt auch fuer WbDis und die Peak-Reserve.
+- ONCE-Modes (17.12.2026) fuer Min Battery Charge und Min Battery Discharge: 3 AUTO-ONCE, 4 MANUELL-ONCE (Profil `STORC.ModeOnce`).
+  Sind alle aktiven Stufen bzw. das Ziel erfuellt, liefert der Controller `modeOff` und das Modul stellt den Mode auf 0 (Debug "Once").
+  Ein Mode-Wechsel setzt die Stufen-Zustaende zurueck.
+- Stufen (AUTO): Es gilt der Wert der Stufe, in deren SOC-Bereich der SOC liegt, die Reihenfolge der Stufen ist egal, Hysterese 1 % bzw. `<ID>_Hyst`.
   Limit Battery Charge „ab SOC“ (SOC >= Schwelle), Limit Battery Discharge „unter SOC“ (SOC < Schwelle),
   Min Battery Charge „unter (Ziel-)SOC“ (SOC < Ziel), Min Battery Discharge „ueber (Untergrenze) SOC“ (SOC > Untergrenze).
   Die Variablennamen zeigen das an („Stufe 1 ab SOC“, „Stufe 1 max W“). Alte Standardnamen werden beim Uebernehmen umbenannt, eigene Namen bleiben.
@@ -106,7 +110,7 @@ Register entsprechen bei voller Eigentuemerschaft dem Zielzustand.
   State, Warn, Release), 2 zusaetzlich eine Cycle-Zeile pro Zyklus mit Restzeit bis zum Heartbeat, 3 zusaetzlich Input, Regs,
   Func (Forderung je Funktion) und Plan. Fehler (fehlgeschlagener Write, Schreibsperre, Ausnahme) stehen unabhaengig davon
   im Meldungsfenster (KL_ERROR). Warnung, wenn bei eigener Seite und Mod != 0 laenger als 2/3 der Watchdog-Zeit kein Write kam.
-- Modul-Test (81 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
+- Modul-Test (87 Pruefungen) nutzt einen IPS-Mock. Er ersetzt keinen Test in echtem IP-Symcon: API-Semantik (RequestAction auf Modbus-Variablen, Profile, MessageSink) ist dort zu verifizieren.
 - Readback: nach einem Write wartet das Modul 6 s, wiederholt bis zu 3-mal und sperrt dann das Schreiben (Button "Fehler zuruecksetzen").
 - Wallbox Discharge Limit (`WbDis`, 07.12.2026): begrenzt die Batterie-Entladung nur, solange das Auto laedt
   (Start ab `WbDis_StartW` 1000 W, Ende nach `WbDis_StopDelaySec` 300 s darunter; fehlende oder veraltete Wallbox-Leistung

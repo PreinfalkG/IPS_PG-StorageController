@@ -55,6 +55,7 @@ class StorcPeakShaving extends StorcFunctionBase
             ['Peak_WallboxMode', $t . ' Wallbox Mode', 'int', 0],
             ['Peak_ReserveSOC', $t . ' Reserve SOC', 'int', 0],
             ['Peak_ReserveW', $t . ' Reserve W', 'float', 0.0],
+            ['Peak_Hyst', $t . ' Reserve SOC Hyst', 'float', -1.0],
         ];
     }
 

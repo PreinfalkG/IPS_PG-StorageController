@@ -42,7 +42,7 @@
             {"type": "NumberSpinner", "name": "MaxChargeW", "caption": "Max. Ladeleistung (W)", "minimum": 0, "suffix": " W"},
             {"type": "NumberSpinner", "name": "MaxDischargeW", "caption": "Max. Entladeleistung (W)", "minimum": 0, "suffix": " W"},
             {"type": "NumberSpinner", "name": "FallbackW", "caption": "Entladung wenn beide Richtungen gesperrt (W)", "minimum": 0, "suffix": " W"},
-            {"type": "NumberSpinner", "name": "SocHyst", "caption": "SOC-Hysterese (%)", "digits": 1, "minimum": 0, "suffix": " %"},
+            {"type": "NumberSpinner", "name": "SocHyst", "caption": "SOC-Hysterese global (%), gilt fuer jede Funktion mit <ID>_Hyst = -1", "digits": 1, "minimum": 0, "suffix": " %"},
             {"type": "NumberSpinner", "name": "SocMaxAgeSec", "caption": "Max. Alter SOC und Register (s)", "minimum": 5, "suffix": " s"},
             {"type": "NumberSpinner", "name": "GridMaxAgeSec", "caption": "Max. Alter Netzdaten und Batterieleistung (s)", "minimum": 5, "suffix": " s"},
             {"type": "NumberSpinner", "name": "HeartbeatSec", "caption": "Heartbeat: alles neu schreiben alle (s)", "minimum": 30, "suffix": " s"},

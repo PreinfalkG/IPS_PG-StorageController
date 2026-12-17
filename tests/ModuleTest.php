@@ -153,7 +153,9 @@ function newModule(array $over = []): StorageController
 resetWorld();
 $m = newModule();
 check(array_key_exists('LimChg_Mode', $m->vars) && array_key_exists('MinDis_Manual_FloorSOC', $m->vars) && $m->vars['Reserve_SOC'] === 25, 'a) Settings-Variablen aus dem Schema angelegt, Reserve_SOC = 25');
-check(count($m->vars) === 68, 'a) Variablenanzahl ' . count($m->vars));
+check(count($m->vars) === 74, 'a) Variablenanzahl ' . count($m->vars));
+check($m->vars['MinChg_Hyst'] === -1.0 && $m->vars['Peak_Hyst'] === -1.0 && $m->vars['WbDis_Hyst'] === -1.0, 'a) Hysterese je Funktion angelegt, Standard -1 (global)');
+check(isset($W['profiles']['STORC.ModeOnce'], $W['profiles']['STORC.Hyst']), 'a) Profile STORC.ModeOnce und STORC.Hyst angelegt');
 check($m->vars['Peak_TargetW'] === 5000.0 && $m->vars['Peak_Mode'] === 0 && $m->vars['Peak_Active'] === false, 'a) Peak-Settings und Status angelegt');
 check(isset($W['profiles']['STORC.WattGrid'], $W['profiles']['STORC.OnOff'], $W['profiles']['STORC.PeakWb']), 'a) Profile WattGrid, OnOff, PeakWb angelegt');
 check(array_key_exists('WbDis_StartW', $m->vars) && $m->vars['WbDis_StopDelaySec'] === 300 && $m->vars['Wallbox_Charging'] === false,
@@ -474,6 +476,26 @@ check(strpos($m->vars['Decision_Reason'], 'Peak manuell Ziel 5000 W') !== false,
 wvar(107, 0);   // Source 0
 $m->Cycle();
 check(strpos($m->vars['Warnings'], 'Spitzenkappung: Netzdaten fehlen') !== false, 'w) Warnung ohne Netzdaten');
+
+// ---- x) AUTO-ONCE: Mode geht nach Erreichen des Ziels auf OFF ----
+$m = new StorageController();
+check($rp->invoke($m, 'MinChg_Mode', 'int') === 'STORC.ModeOnce' && $rp->invoke($m, 'MinDis_Mode', 'int') === 'STORC.ModeOnce'
+    && $rp->invoke($m, 'LimChg_Mode', 'int') === 'STORC.Mode' && $rp->invoke($m, 'LimDis_Hyst', 'float') === 'STORC.Hyst', 'x) Profile ModeOnce und Hyst');
+resetWorld();
+wvar(100, 85.0);
+$m = newModule(['OwnInSide' => true, 'OwnOutSide' => true, 'DebugLevel' => 1]);
+$m->SetValue('MinChg_Stufe1_W', 1500.0);
+$m->SetValue('MinChg_Stufe1_SOC', 90);
+$m->SetValue('MinChg_Mode', 3);
+$m->Cycle();
+check($W['sim']->r['mod'] === 2 && abs($W['sim']->r['out'] + 7.32) < 0.01 && strpos($m->vars['Decision_Reason'], '(einmal)') !== false, 'x) AUTO-ONCE laedt mit 1500 W (' . $m->vars['Decision_Reason'] . ')');
+wvar(100, 90.0);
+$m->debug = [];
+$m->Cycle();
+check($m->vars['MinChg_Mode'] === 0 && $has($m, '/^Once: MinChg AUTO-ONCE: alle Stufen erreicht \(bis 90 %\) -> Mode OFF$/'), 'x) Ziel erreicht: Mode OFF mit Debug-Meldung');
+wvar(100, 88.0);
+$m->Cycle();
+check($W['sim']->r['mod'] === 0 && $m->vars['MinChg_Mode'] === 0, 'x) danach kein Nachladen');
 
 echo "\n$count Pruefungen, $fail fehlgeschlagen\n";
 exit($fail === 0 ? 0 : 1);

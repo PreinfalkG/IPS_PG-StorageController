@@ -585,6 +585,99 @@ $b = 0.0;
 quarterRun($ctl, $set, $N + 900, function () { return 8000.0; }, $st, $live, $b);
 check($b > 0 && ($st['Peak']['mKey'] ?? '') === '2026-11', 'T18 neuer Monat: kein dynamisches Ziel aus dem Vormonat (' . round($b / 3600) . ' Wh Batterie)');
 
+// ---------- T19: Hysterese je Funktion, AUTO-ONCE / MANUELL-ONCE ----------
+$c19 = new StorcController(StorcRegistry::defaultFunctions(3));
+$cyc = function (float $soc, array $set, array &$st) use ($c19, $live) {
+    $sim = new Gen24Sim();
+    $r = $c19->step(snap($soc), $set, $st, regsOf($sim), $live);
+    $st = $r['state'];
+    return $r;
+};
+$mc = settingsOf(['MinChg_Mode' => 1, 'MinChg_Stufe1_W' => 2600.0, 'MinChg_Stufe1_SOC' => 70, 'MinChg_Stufe2_W' => 2000.0, 'MinChg_Stufe2_SOC' => 85,
+    'MinChg_Stufe3_W' => 1500.0, 'MinChg_Stufe3_SOC' => 90]);
+$st = [];
+$cyc(90.0, $mc, $st);
+$r = $cyc(88.9, $mc, $st);
+check($r['target']->minChargeActive && near($r['target']->outW, -1500.0, 0.1), 'T19 Hyst global 1 %: bei 88,9 % wieder 1500 W (Pendeln wie bisher)');
+$mc['MinChg_Hyst'] = 10.0;
+$st = [];
+$cyc(90.0, $mc, $st);
+$r = $cyc(80.5, $mc, $st);
+check(!$r['target']->minChargeActive, 'T19 MinChg_Hyst 10 %: bei 80,5 % noch kein Nachladen');
+$r = $cyc(79.9, $mc, $st);
+check(near($r['target']->outW, -1500.0, 0.1), 'T19 MinChg_Hyst 10 %: unter 80 % Stufe 3 (1500 W)');
+$r = $cyc(74.9, $mc, $st);
+check(near($r['target']->outW, -2000.0, 0.1), 'T19 MinChg_Hyst 10 %: unter 75 % Stufe 2 (2000 W)');
+$f19 = new StorcMinBatteryCharge(3);
+check(near($f19->hyst(['MinChg_Hyst' => -1.0], 1.0), 1.0) && near($f19->hyst(['MinChg_Hyst' => 5.0], 1.0), 5.0) && near($f19->hyst([], 2.0), 2.0), 'T19 hyst(): -1/fehlend = global, sonst eigener Wert');
+// LimDis mit eigener Hysterese
+$ld = settingsOf(['LimDis_Mode' => 1, 'LimDis_Stufe1_W' => 0.0, 'LimDis_Stufe1_SOC' => 30, 'LimDis_Hyst' => 5.0]);
+$st = [];
+$cyc(29.0, $ld, $st);
+$r = $cyc(34.0, $ld, $st);
+check(near($r['target']->outW, 50.0, 0.1) || near($r['target']->outW, 0.0, 0.1), 'T19 LimDis_Hyst 5 %: bei 34 % gilt die Sperre noch');
+$r = $cyc(35.1, $ld, $st);
+check($r['target']->outW === null, 'T19 LimDis_Hyst 5 %: ueber 35 % frei');
+// Peak-Reserve mit eigener Hysterese
+$pk = settingsOf(['Peak_Mode' => 2, 'Peak_ReserveSOC' => 50, 'Peak_ReserveW' => 0.0, 'Peak_Hyst' => 4.0]);
+$st = [];
+$cyc(49.0, $pk, $st);
+$cyc(53.0, $pk, $st);
+check(!empty($st['Peak']['h']), 'T19 Peak_Hyst 4 %: Reserve haelt bei 53 %');
+$cyc(54.5, $pk, $st);
+check(empty($st['Peak']['h']), 'T19 Peak_Hyst 4 %: Reserve frei ueber 54 %');
+
+// AUTO-ONCE MinChg
+$mo = $mc;
+$mo['MinChg_Mode'] = 3;
+unset($mo['MinChg_Hyst']);
+$st = [];
+$r = $cyc(84.0, $mo, $st);
+check(near($r['target']->outW, -2000.0, 0.1) && $r['modeOff'] === [] && strpos(implode(' ', $r['target']->reasons), '(einmal)') !== false, 'T19 AUTO-ONCE: 84 % -> Stufe 2, Grund mit (einmal)');
+$r = $cyc(87.0, $mo, $st);
+check(near($r['target']->outW, -1500.0, 0.1) && $r['modeOff'] === [], 'T19 AUTO-ONCE: 87 % -> Stufe 3');
+$r = $cyc(90.0, $mo, $st);
+check(!$r['target']->minChargeActive && isset($r['modeOff']['MinChg_Mode']), 'T19 AUTO-ONCE: 90 % erreicht -> modeOff MinChg_Mode');
+check(!isset($r['state']['MinChg']['onceDone']), 'T19 onceDone wird nicht im Zustand gespeichert');
+$st = [];
+$r = $cyc(92.0, $mo, $st);
+check(isset($r['modeOff']['MinChg_Mode']), 'T19 AUTO-ONCE: schon ueber allen Zielen -> sofort OFF');
+$moEmpty = settingsOf(['MinChg_Mode' => 3]);
+$st = [];
+$r = $cyc(50.0, $moEmpty, $st);
+check($r['modeOff'] === [], 'T19 AUTO-ONCE ohne aktive Stufe: kein Abschalten');
+// Wechsel AUTO -> AUTO-ONCE knapp unter dem Ziel: alter "erreicht"-Zustand schaltet nicht sofort ab
+$st = [];
+$cyc(90.0, $mc + ['MinChg_Hyst' => 5.0], $st);
+$r = $cyc(89.5, $mo, $st);
+check(near($r['target']->outW, -1500.0, 0.1) && $r['modeOff'] === [], 'T19 Wechsel AUTO -> AUTO-ONCE bei 89,5 %: laedt noch auf 90 %');
+// MANUELL-ONCE MinChg
+$mm = settingsOf(['MinChg_Mode' => 4, 'MinChg_Manual_W' => 3000.0, 'MinChg_Manual_TargetSOC' => 60]);
+$st = [];
+$r = $cyc(55.0, $mm, $st);
+check(near($r['target']->outW, -3000.0, 0.1) && $r['modeOff'] === [], 'T19 MANUELL-ONCE: 3000 W bis 60 %');
+$r = $cyc(60.0, $mm, $st);
+check(isset($r['modeOff']['MinChg_Mode']) && strpos($r['modeOff']['MinChg_Mode'], 'MANUELL-ONCE') !== false, 'T19 MANUELL-ONCE: Ziel erreicht -> OFF');
+// MinDis AUTO-ONCE / MANUELL-ONCE
+$dm = settingsOf(['MinDis_Mode' => 3, 'MinDis_Stufe1_W' => 3000.0, 'MinDis_Stufe1_SOC' => 60, 'MinDis_Stufe2_W' => 1000.0, 'MinDis_Stufe2_SOC' => 40, 'Reserve_SOC' => 25]);
+$st = [];
+$r = $cyc(70.0, $dm, $st);
+check(near($r['target']->inW, -3000.0, 0.1) && $r['modeOff'] === [], 'T19 MinDis AUTO-ONCE: 70 % -> 3000 W');
+$r = $cyc(50.0, $dm, $st);
+check(near($r['target']->inW, -1000.0, 0.1) && $r['modeOff'] === [], 'T19 MinDis AUTO-ONCE: 50 % -> 1000 W');
+$r = $cyc(40.0, $dm, $st);
+check($r['target']->inW === null && isset($r['modeOff']['MinDis_Mode']), 'T19 MinDis AUTO-ONCE: 40 % erreicht -> OFF');
+$dmm = settingsOf(['MinDis_Mode' => 4, 'MinDis_Manual_W' => 2000.0, 'MinDis_Manual_FloorSOC' => 50, 'Reserve_SOC' => 25]);
+$st = [];
+$r = $cyc(55.0, $dmm, $st);
+check(near($r['target']->inW, -2000.0, 0.1) && $r['modeOff'] === [], 'T19 MinDis MANUELL-ONCE: 2000 W ueber 50 %');
+$r = $cyc(50.0, $dmm, $st);
+check(isset($r['modeOff']['MinDis_Mode']), 'T19 MinDis MANUELL-ONCE: Untergrenze erreicht -> OFF');
+// unbekannter Mode bei MinChg = aus
+$st = [];
+$r = $cyc(50.0, settingsOf(['MinChg_Mode' => 7, 'MinChg_Manual_W' => 3000.0]), $st);
+check(!$r['target']->minChargeActive && $r['modeOff'] === [], 'T19 unbekannter Mode 7: wie OFF');
+
 // ---------- T14: Zufallstests (Fuzz) ----------
 mt_srand(20261121);
 $vals = [-1, 0, 100, 500, 1000, 2000, 3000, 5000, 9500, 12000];
@@ -606,6 +699,11 @@ for ($n = 0; $n < $iterations; $n++) {
             $set[$fn . '_Stufe' . $i . '_W'] = $vals[mt_rand(0, count($vals) - 1)];
             $set[$fn . '_Stufe' . $i . '_SOC'] = mt_rand(0, 100);
         }
+    }
+    $set['MinChg_Mode'] = mt_rand(0, 4);
+    $set['MinDis_Mode'] = mt_rand(0, 4);
+    foreach (['MinChg', 'LimChg', 'LimDis', 'MinDis', 'WbDis', 'Peak'] as $fn) {
+        $set[$fn . '_Hyst'] = [-1.0, 0.0, 1.0, 5.0, 10.0][mt_rand(0, 4)];
     }
     $set['MinChg_Manual_TargetSOC'] = mt_rand(0, 100);
     $set['MinDis_Manual_FloorSOC'] = mt_rand(0, 100);

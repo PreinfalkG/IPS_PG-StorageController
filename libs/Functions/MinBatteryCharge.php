@@ -6,6 +6,8 @@ declare(strict_types=1);
  * Min Battery Charge (Erzwungene Nachladung): Batterie lädt mit mindestens X W (OutWRte negativ).
  * AUTO: Stufen (Watt, Ziel-SOC), es gilt die erste Stufe (aufsteigend nach Ziel), deren Ziel noch nicht erreicht ist.
  * MANUELL: Manual_W bis Manual_TargetSOC.
+ * AUTO-ONCE / MANUELL-ONCE: wie AUTO / MANUELL, aber nur einmal: Sind alle aktiven Stufen bzw. das Ziel erreicht,
+ * meldet die Funktion onceDone, das Modul stellt den Mode auf OFF.
  */
 class StorcMinBatteryCharge extends StorcFunctionBase
 {
@@ -42,11 +44,15 @@ class StorcMinBatteryCharge extends StorcFunctionBase
     public function evaluate(StorcSnapshot $s, array $settings, array &$state, float $hyst): ?StorcRequest
     {
         $mode = $this->mode($settings);
-        if ($mode === self::MODE_OFF) {
+        if ($mode < self::MODE_AUTO || $mode > self::MODE_MANUAL_ONCE) {
             $state = [];
             return null;
         }
-        if ($mode === self::MODE_MANUAL) {
+        self::resetOnModeChange($state, $mode);
+        // ONCE: einmal bis zum Ziel laden, danach stellt das Modul den Mode auf OFF (kein Nachladen ueber die Hysterese)
+        $once = $mode === self::MODE_AUTO_ONCE || $mode === self::MODE_MANUAL_ONCE;
+        $tag = $once ? ' (einmal)' : '';
+        if ($mode === self::MODE_MANUAL || $mode === self::MODE_MANUAL_ONCE) {
             $w = (float)$this->get($settings, 'Manual_W', -1);
             if ($w <= 0) {
                 unset($state['m']);
@@ -57,9 +63,12 @@ class StorcMinBatteryCharge extends StorcFunctionBase
             $reached = self::latch($prev, $s->soc >= $t, $s->soc < $t - $hyst, $s->soc >= $t);
             $state['m'] = $reached;
             if ($reached) {
+                if ($once) {
+                    $state['onceDone'] = 'MinChg MANUELL-ONCE: Ziel ' . self::fmt($t) . ' % erreicht';
+                }
                 return null;
             }
-            return new StorcRequest(StorcRequest::MIN_CHARGE, $w, $this->id(), 'MinChg manuell ' . self::fmt($w) . ' W bis ' . self::fmt($t) . ' %');
+            return new StorcRequest(StorcRequest::MIN_CHARGE, $w, $this->id(), 'MinChg manuell ' . self::fmt($w) . ' W bis ' . self::fmt($t) . ' %' . $tag);
         }
         $list = [];
         for ($i = 1; $i <= $this->steps; $i++) {
@@ -80,8 +89,12 @@ class StorcMinBatteryCharge extends StorcFunctionBase
             $reached = self::latch($prev, $s->soc >= $t, $s->soc < $t - $hyst, $s->soc >= $t);
             $state['a'][$i] = $reached;
             if (!$reached && $result === null) {
-                $result = new StorcRequest(StorcRequest::MIN_CHARGE, $w, $this->id(), 'MinChg Stufe ' . $i . ' ' . self::fmt($w) . ' W bis ' . self::fmt($t) . ' %');
+                $result = new StorcRequest(StorcRequest::MIN_CHARGE, $w, $this->id(), 'MinChg Stufe ' . $i . ' ' . self::fmt($w) . ' W bis ' . self::fmt($t) . ' %' . $tag);
             }
+        }
+        if ($once && $list && $result === null) {
+            $top = end($list);
+            $state['onceDone'] = 'MinChg AUTO-ONCE: alle Stufen erreicht (bis ' . self::fmt($top[0]) . ' %)';
         }
         return $result;
     }

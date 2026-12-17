@@ -211,6 +211,13 @@ class StorageController extends IPSModule
         $controller = new StorcController(StorcRegistry::defaultFunctions((int)$this->ReadPropertyInteger('Steps')));
         $res = $controller->step($snap, $this->readSettings(), $state, $regs, $props);
         $this->WriteAttributeString('FuncState', json_encode($res['state']));
+        // AUTO-ONCE / MANUELL-ONCE erledigt: Mode auf OFF stellen (ein Wochenplan kann ihn wieder setzen)
+        foreach ($res['modeOff'] ?? [] as $ident => $why) {
+            if (@$this->GetIDForIdent($ident) !== false && (int)$this->GetValue($ident) !== 0) {
+                $this->SetValue($ident, 0);
+                $this->dbg(1, 'Once', $why . ' -> Mode OFF');
+            }
+        }
         $wbChg = !empty($res['state']['WbDis']['chg']);
         if ($wbChg !== (bool)$this->GetValue('Wallbox_Charging')) {
             $this->dbg(1, 'Wallbox', $wbChg ? 'Ladung erkannt (' . round((float)$snap->wallboxW) . ' W)' : 'Ladung beendet');
@@ -711,6 +718,12 @@ class StorageController extends IPSModule
         if ($ident === 'WbDis_Mode') {
             return 'STORC.ModeWb';
         }
+        if ($ident === 'MinChg_Mode' || $ident === 'MinDis_Mode') {
+            return 'STORC.ModeOnce';
+        }
+        if (substr($ident, -5) === '_Hyst') {
+            return 'STORC.Hyst';
+        }
         $peak = ['Peak_TargetW' => 'STORC.WattGrid', 'Peak_DynTarget' => 'STORC.OnOff', 'Peak_WallboxMode' => 'STORC.PeakWb',
             'Peak_ReserveSOC' => 'STORC.Percent'];
         if (isset($peak[$ident])) {
@@ -752,6 +765,21 @@ class StorageController extends IPSModule
             IPS_SetVariableProfileAssociation('STORC.ModeWb', 1, 'AUTO', '', -1);
             IPS_SetVariableProfileAssociation('STORC.ModeWb', 2, 'MANUELL', '', -1);
             IPS_SetVariableProfileAssociation('STORC.ModeWb', 3, 'DYNAMISCH', '', -1);
+        }
+        if (!IPS_VariableProfileExists('STORC.ModeOnce')) {   // Min Battery Charge / Discharge
+            IPS_CreateVariableProfile('STORC.ModeOnce', 1);
+            IPS_SetVariableProfileValues('STORC.ModeOnce', 0, 4, 1);
+            IPS_SetVariableProfileAssociation('STORC.ModeOnce', 0, 'OFF', '', -1);
+            IPS_SetVariableProfileAssociation('STORC.ModeOnce', 1, 'AUTO', '', -1);
+            IPS_SetVariableProfileAssociation('STORC.ModeOnce', 2, 'MANUELL', '', -1);
+            IPS_SetVariableProfileAssociation('STORC.ModeOnce', 3, 'AUTO-ONCE', '', -1);
+            IPS_SetVariableProfileAssociation('STORC.ModeOnce', 4, 'MANUELL-ONCE', '', -1);
+        }
+        if (!IPS_VariableProfileExists('STORC.Hyst')) {   // SOC-Hysterese je Funktion, -1 = globale SocHyst
+            IPS_CreateVariableProfile('STORC.Hyst', 2);
+            IPS_SetVariableProfileText('STORC.Hyst', '', ' %');
+            IPS_SetVariableProfileDigits('STORC.Hyst', 1);
+            IPS_SetVariableProfileValues('STORC.Hyst', -1, 20, 0.5);
         }
         if (!IPS_VariableProfileExists('STORC.Seconds')) {
             IPS_CreateVariableProfile('STORC.Seconds', 1);

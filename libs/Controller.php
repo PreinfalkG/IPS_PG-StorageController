@@ -49,7 +49,8 @@ class StorcController
      * @param array $settings Settings-Variablen (ident => Wert)
      * @param array $state    Zustand des letzten Zyklus (Hysterese je Funktion)
      * @param array $regs     aktuelle Registerwerte (siehe StorcActuator::plan)
-     * @return array state, target, writes, wouldWrite, final, status, log, warnings, requests (je Funktions-ID)
+     * @return array state, target, writes, wouldWrite, final, status, log, warnings, requests (je Funktions-ID),
+     *               modeOff (Mode-Variable => Grund: ONCE-Mode erledigt, Mode auf 0 setzen)
      */
     public function step(StorcSnapshot $s, array $settings, array $state, array $regs, array $props = []): array
     {
@@ -57,6 +58,7 @@ class StorcController
         $own = $p['ownIn'] || $p['ownOut'];
         $byFunc = [];   // erste Forderung je Funktion (null = keine), fuer Debug-Ausgaben
         $allByFunc = [];   // alle Forderungen je Funktion
+        $modeOff = [];     // Mode-Variable => Grund (ONCE-Modes erledigt, Modul setzt den Mode auf 0)
 
         if (!$s->socValid((float)$p['socMaxAgeSec'])) {
             $target = StorcTarget::release('SOC ungueltig oder veraltet -> Freigabe');
@@ -65,7 +67,12 @@ class StorcController
             $requests = [];
             foreach ($this->functions as $f) {
                 $fs = $state[$f->id()] ?? [];
-                $reqs = $f->evaluateAll($s, $settings, $fs, (float)$p['hyst']);
+                $reqs = $f->evaluateAll($s, $settings, $fs, $f->hyst($settings, (float)$p['hyst']));
+                if (isset($fs['onceDone'])) {
+                    // AUTO-ONCE / MANUELL-ONCE erledigt: das Modul stellt den Mode auf OFF
+                    $modeOff[$f->id() . '_Mode'] = (string)$fs['onceDone'];
+                    unset($fs['onceDone']);
+                }
                 $state[$f->id()] = $fs;
                 $byFunc[$f->id()] = $reqs[0] ?? null;
                 $allByFunc[$f->id()] = $reqs;
@@ -109,6 +116,7 @@ class StorcController
             'warnings' => array_merge($warn, $plan['warnings']),
             'requests' => $byFunc,
             'requestsAll' => $allByFunc,
+            'modeOff' => $modeOff,
         ];
     }
 }

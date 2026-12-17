@@ -1,7 +1,7 @@
 # Konzept Erweiterungen: Wallbox, Reporting, Spitzenkappung, Forecast
 
 Stand: 06.12.2026, Entwurf zur Abstimmung. Es ist noch nichts umgesetzt.
-Grundlage: `Wallbox/WallboxController.php`, Screenshots vom Objektbaum „Wallbox Controller“ und „PowerMeter #08 :: F80 :: Wallbox“.
+Grundlage: `Working Infos/Wallbox/WallboxController.php`, Screenshots vom Objektbaum „Wallbox Controller“ und „PowerMeter #08 :: F80 :: Wallbox“.
 
 ---
 
@@ -235,7 +235,7 @@ Status-Variablen: `Peak_QuarterAvgW` (laufendes Mittel), `Peak_ProjectedW` (Prog
 
 ## 6. Netzentgelte neu (SNE-G-V, ab 2027) – was den Controller betrifft
 
-Quellen: `Strom-Netzentgelte-Neu/` (SNE-G-V vom 09.10.2026, E-Control-Presseinfo 29.10.2026, Notiz des Nutzers zum Entwurf SNT-V 2027).
+Quellen: `Working Infos/Strom-Netzentgelte-Neu/` (SNE-G-V vom 09.10.2026, E-Control-Presseinfo 29.10.2026, Notiz des Nutzers zum Entwurf SNT-V 2027).
 
 | Regel | Fundstelle | Folge für uns |
 |---|---|---|

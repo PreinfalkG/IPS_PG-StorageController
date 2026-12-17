@@ -9,13 +9,16 @@ declare(strict_types=1);
  *  - evaluate() liefert eine Forderung oder null
  *
  * Settings-Konvention: Limits -1 = aus, 0 = sperren, > 0 = Watt. Mindestwerte: <= 0 = aus.
- * MODE: 0 OFF, 1 AUTO (SOC-Stufen), 2 MANUELL.
+ * MODE: 0 OFF, 1 AUTO (SOC-Stufen), 2 MANUELL; Min Charge/Discharge zusaetzlich 3 AUTO-ONCE, 4 MANUELL-ONCE.
+ * SOC-Hysterese je Funktion: Settings-Variable <ID>_Hyst (%), -1 = globale SocHyst aus dem Formular.
  */
 abstract class StorcFunctionBase
 {
     public const MODE_OFF = 0;
     public const MODE_AUTO = 1;
     public const MODE_MANUAL = 2;
+    public const MODE_AUTO_ONCE = 3;
+    public const MODE_MANUAL_ONCE = 4;
 
     /** @var int */
     protected $steps;
@@ -52,6 +55,7 @@ abstract class StorcFunctionBase
         $id = $this->id();
         $out = [
             [$id . '_Mode', $this->title() . ' Mode', 'int', 0],
+            [$id . '_Hyst', $this->title() . ' SOC Hyst', 'float', -1.0],
             [$id . '_Manual_W', $this->title() . ' Manual W', 'float', $this->defaultManualW()],
         ];
         foreach ($this->extraManual() as $e) {
@@ -108,6 +112,24 @@ abstract class StorcFunctionBase
     protected function mode(array $settings): int
     {
         return (int)$this->get($settings, 'Mode', 0);
+    }
+
+    /** SOC-Hysterese dieser Funktion: eigener Wert <ID>_Hyst, bei < 0 (oder fehlend) der globale Wert. */
+    public function hyst(array $settings, float $global): float
+    {
+        $h = (float)$this->get($settings, 'Hyst', -1.0);
+        return $h < 0 ? $global : $h;
+    }
+
+    /**
+     * Mode-Wechsel erkennen: Bei einem neuen Mode beginnen die Stufen-Zustaende neu
+     * (wichtig fuer AUTO-ONCE / MANUELL-ONCE, damit ein alter "erreicht"-Zustand nicht sofort abschaltet).
+     */
+    protected static function resetOnModeChange(array &$state, int $mode): void
+    {
+        if (($state['mode'] ?? null) !== $mode) {
+            $state = ['mode' => $mode];
+        }
     }
 
     /**
